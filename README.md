@@ -41,7 +41,7 @@
   - **Cloud Firestore**: Real-time listener streams with battle-tested security rules (`firestore.rules`).
   - **Firebase App Check**: Hardened with reCAPTCHA Enterprise and debug tokens.
 - **Local Storage**: [Room Database](https://developer.android.com/training/data-storage/room) for caching and offline state.
-- **Networking**: [Retrofit 2](https://square.github.io/retrofit/) & [Moshi](https://github.com/square/moshi) with Moshi Kotlin Codegen.
+- **AI & Messaging**: [Firebase AI Logic](https://firebase.google.com/docs/ai-logic), Cloud Functions for Firebase, and Firebase Cloud Messaging.
 - **Testing**:
   - JUnit 4 & AndroidX Test
   - [Robolectric](https://robolectric.org/) for local JVM Compose testing
@@ -163,6 +163,7 @@ In your GitHub repository, navigate to **Settings > Secrets and variables > Acti
 
 | Secret Name | Description |
 | :--- | :--- |
+| `GOOGLE_SERVICES_JSON_BASE64` | Base64-encoded `app/google-services.json` (`base64 -w 0 app/google-services.json`) |
 | `KEYSTORE_BASE64` | Base64-encoded string of your `my-upload-key.jks` (`base64 -w 0 my-upload-key.jks`) |
 | `STORE_PASSWORD` | Password for your keystore |
 | `KEY_ALIAS` | Key alias (default: `upload`) |
@@ -200,7 +201,7 @@ Before uploading `app-release.aab` to Google Play Console:
 - [x] **App ID**: `com.aistudio.safiri.axrtqp` configured in `app/build.gradle.kts`.
 - [x] **SDK Compatibility**: `minSdk = 24`, `targetSdk = 36`, `compileSdk = 36`.
 - [x] **Release Signing**: Configured with fallback for CI and environment variable support for production keys.
-- [x] **ProGuard / R8**: Hardened rules in `app/proguard-rules.pro` for Firebase, Room, Moshi, and Coroutines.
+- [x] **ProGuard / R8**: Code minification, resource shrinking, and hardened keep rules in `app/proguard-rules.pro` for Firebase, Room, and Coroutines.
 - [x] **Gradle Wrapper**: Verified Gradle 8.13 distribution wrapper included.
 - [ ] **Data Safety Section**: Declare Location (`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`) and Notifications (`POST_NOTIFICATIONS`) in Play Console.
 - [ ] **Privacy Policy**: Provide a valid URL for your school/organization privacy policy.

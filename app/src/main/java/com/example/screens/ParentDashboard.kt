@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -54,6 +56,10 @@ fun ParentDashboard(
     var activeTab by remember { mutableStateOf(0) } // 0: Track, 1: Alerts, 2: Me
     val themeMode by viewModel.themeMode.collectAsState()
     val activeAlerts by viewModel.activeAlerts.collectAsState()
+
+    BackHandler(enabled = activeTab != 0) {
+        activeTab = 0
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -240,7 +246,7 @@ fun ParentHomeTab(viewModel: AppViewModel) {
     val journeyEvents by viewModel.journeyEvents.collectAsState()
     val currentUserName by viewModel.currentUserName.collectAsState()
 
-    val hasLiveRouteData = com.example.BuildConfig.DEBUG && currentChild != null && stops.isNotEmpty()
+    val hasLiveRouteData = currentChild != null && stops.isNotEmpty()
     val assignedBusPlate = currentChild?.assignedBusPlate.orEmpty()
 
     val mapsApiKey by viewModel.mapsApiKey.collectAsState()
@@ -413,20 +419,63 @@ fun ParentHomeTab(viewModel: AppViewModel) {
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            if (hasLiveRouteData) SafiriCard(testTag = "schedule_card") {
-                Text(
-                    text = "TODAY'S SCHEDULE",
-                    color = TextTertiaryColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+            if (hasLiveRouteData) {
+                val child = currentChild
+                val pickup = child?.pickupStop?.ifBlank { "Assigned Stop" } ?: "Assigned Stop"
+                val school = child?.schoolName?.ifBlank { "School Campus" } ?: "School Campus"
+                val isBoarded = child?.status == StudentStatus.BOARDED
+                val isArrived = child?.status == StudentStatus.DROPPED_OFF
+                val isAbsent = child?.status == StudentStatus.ABSENT
+                SafiriCard(testTag = "schedule_card") {
+                    Text(
+                        text = "TODAY'S SCHEDULE",
+                        color = TextTertiaryColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                ScheduleRow(time = "06:45 AM", label = "Morning pickup • Kilimani", status = "Done", color = GreenAccent, active = false)
-                ScheduleRow(time = "07:30 AM", label = "Arrive at school • Academy", status = "Arrived", color = GreenAccent, active = false)
-                ScheduleRow(time = "03:45 PM", label = "Afternoon pickup • Academy", status = "En Route", color = AccentBlue, active = true)
-                ScheduleRow(time = "04:30 PM", label = "Return home • Kilimani", status = "Scheduled", color = TextTertiaryColor, active = false)
+                    ScheduleRow(
+                        time = child?.boardedTime ?: "Scheduled",
+                        label = "Pickup stop • $pickup",
+                        status = when {
+                            isAbsent -> "Absent"
+                            isBoarded || isArrived -> "Boarded"
+                            else -> "Scheduled"
+                        },
+                        color = when {
+                            isAbsent -> RedAccent
+                            isBoarded || isArrived -> GreenAccent
+                            else -> AccentBlue
+                        },
+                        active = !isBoarded && !isArrived && !isAbsent
+                    )
+                    ScheduleRow(
+                        time = if (isArrived) "Completed" else "~${etaMinutes}m ETA",
+                        label = "Transit to school • $school",
+                        status = when {
+                            isAbsent -> "Skipped"
+                            isArrived -> "Arrived"
+                            isBoarded -> "En Route"
+                            else -> "Pending"
+                        },
+                        color = when {
+                            isAbsent -> RedAccent
+                            isArrived -> GreenAccent
+                            isBoarded -> AccentBlue
+                            else -> TextTertiaryColor
+                        },
+                        active = isBoarded
+                    )
+                    ScheduleRow(
+                        time = "PM Return",
+                        label = "Return drop-off • $pickup",
+                        status = if (isAbsent) "Skipped" else "Scheduled",
+                        color = if (isAbsent) RedAccent else TextTertiaryColor,
+                        active = false
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -595,10 +644,20 @@ fun ParentMeTab(viewModel: AppViewModel) {
     val t4 by viewModel.toggleTripCompleted.collectAsState()
     val currentUserName by viewModel.currentUserName.collectAsState()
     val currentUserEmail by viewModel.currentUser.collectAsState()
+    val currentUserPhone by viewModel.currentUserPhone.collectAsState()
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
     var parentName by remember(currentUserName) { mutableStateOf(currentUserName) }
-    var parentPhone by remember { mutableStateOf("+254 712 345 678") }
+    var parentPhone by remember(currentUserPhone) {
+        mutableStateOf(
+            currentUserPhone.ifBlank {
+                if (com.example.BuildConfig.DEBUG) "+254 712 345 678" else ""
+            }
+        )
+    }
 
     // Dynamically calculate initials
     val initials = remember(parentName) {
@@ -662,10 +721,16 @@ fun ParentMeTab(viewModel: AppViewModel) {
                             }
                             context.startActivity(intent)
                         } catch (_: Exception) {}
+                    } else {
+                        showEditProfileDialog = true
                     }
                 }
             ) {
-                Text(text = parentPhone, color = TextSecondaryColor, fontSize = 12.sp)
+                Text(
+                    text = parentPhone.ifBlank { "Tap to add phone number" },
+                    color = TextSecondaryColor,
+                    fontSize = 12.sp
+                )
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(Icons.Filled.Phone, contentDescription = "Call", tint = GreenAccent, modifier = Modifier.size(12.dp))
             }
@@ -750,13 +815,33 @@ fun ParentMeTab(viewModel: AppViewModel) {
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            ToggleRow(label = "Bus 10 min away", subLabel = "Ping when shuttle is approaching your block", checked = t1, onCheckedChange = { viewModel.toggleTenMin.value = it })
+            ToggleRow(
+                label = "Bus 10 min away",
+                subLabel = "Ping when shuttle is approaching your block",
+                checked = t1,
+                onCheckedChange = { viewModel.updateParentNotificationToggles(tenMin = it) }
+            )
             HorizontalDivider(color = BorderColor)
-            ToggleRow(label = "Child boarded", subLabel = "Instant notification when student logs onto bus", checked = t2, onCheckedChange = { viewModel.toggleChildBoarded.value = it })
+            ToggleRow(
+                label = "Child boarded",
+                subLabel = "Instant notification when student logs onto bus",
+                checked = t2,
+                onCheckedChange = { viewModel.updateParentNotificationToggles(childBoarded = it) }
+            )
             HorizontalDivider(color = BorderColor)
-            ToggleRow(label = "Delay warnings", subLabel = "Alert if severe gridlock affects ETA by 5+ mins", checked = t3, onCheckedChange = { viewModel.toggleDelayWarning.value = it })
+            ToggleRow(
+                label = "Delay warnings",
+                subLabel = "Alert if severe gridlock affects ETA by 5+ mins",
+                checked = t3,
+                onCheckedChange = { viewModel.updateParentNotificationToggles(delayWarning = it) }
+            )
             HorizontalDivider(color = BorderColor)
-            ToggleRow(label = "Trip completed", subLabel = "Alert notification when bus reaches safe school destination", checked = t4, onCheckedChange = { viewModel.toggleTripCompleted.value = it })
+            ToggleRow(
+                label = "Trip completed",
+                subLabel = "Alert notification when bus reaches safe school destination",
+                checked = t4,
+                onCheckedChange = { viewModel.updateParentNotificationToggles(tripCompleted = it) }
+            )
         }
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -917,7 +1002,7 @@ fun ParentMeTab(viewModel: AppViewModel) {
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        SafiriTag(text = "v2.4", color = GreenAccent)
+                        SafiriTag(text = "v${com.example.BuildConfig.VERSION_NAME}", color = GreenAccent)
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -927,6 +1012,45 @@ fun ParentMeTab(viewModel: AppViewModel) {
                         lineHeight = 15.sp
                     )
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SafiriCard(testTag = "parent_privacy_account_card") {
+            Text(
+                text = "PRIVACY & ACCOUNT",
+                color = TextTertiaryColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showPrivacyDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("parent_privacy_info_button"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Filled.PrivacyTip, contentDescription = "Privacy & Data Safety", tint = AccentBlue)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Privacy & Data Safety", color = TextPrimaryColor, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { showDeleteAccountDialog = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAccent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("parent_delete_account_button"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = "Delete Account", tint = RedAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Delete Account", color = RedAccent, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -948,8 +1072,8 @@ fun ParentMeTab(viewModel: AppViewModel) {
     }
 
     if (showEditProfileDialog) {
-        var tempName by remember { mutableStateOf(parentName) }
-        var tempPhone by remember { mutableStateOf(parentPhone) }
+        var tempName by remember(parentName) { mutableStateOf(parentName) }
+        var tempPhone by remember(parentPhone) { mutableStateOf(parentPhone) }
 
         AlertDialog(
             onDismissRequest = { showEditProfileDialog = false },
@@ -1000,8 +1124,11 @@ fun ParentMeTab(viewModel: AppViewModel) {
             confirmButton = {
                 Button(
                     onClick = {
-                        parentName = tempName
-                        parentPhone = tempPhone
+                        val trimmedName = tempName.trim().ifBlank { parentName }
+                        val trimmedPhone = tempPhone.trim()
+                        parentName = trimmedName
+                        parentPhone = trimmedPhone
+                        viewModel.updateParentProfile(trimmedName, trimmedPhone)
                         showEditProfileDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
@@ -1011,6 +1138,99 @@ fun ParentMeTab(viewModel: AppViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { showEditProfileDialog = false }) {
+                    Text("Cancel", color = TextSecondaryColor)
+                }
+            }
+        )
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            containerColor = SurfaceColor,
+            title = {
+                Text(
+                    text = "PRIVACY & DATA SAFETY",
+                    color = TextPrimaryColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "• Parent & Student Profile: Your contact details and linked student pickup stop are used exclusively for school shuttle coordination.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "• Notifications & AI Assistant: Push notification tokens deliver boarding/SOS alerts. Prompts submitted to the AI Assistant are sent only when you ask a question.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "• Data Control: Edit your details above or permanently delete your account and local preferences at any time.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showPrivacyDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                ) {
+                    Text("Close", color = BackgroundColor, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
+            containerColor = SurfaceColor,
+            modifier = Modifier.testTag("parent_delete_account_confirm_dialog"),
+            title = {
+                Text(
+                    text = "DELETE ACCOUNT?",
+                    color = RedAccent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently deletes your Safiri login account, profile record, notification tokens, and saved preferences on this device. School-managed student roster records can be removed by contacting your school administrator.",
+                    color = TextSecondaryColor,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDeletingAccount,
+                    onClick = {
+                        isDeletingAccount = true
+                        viewModel.deleteCurrentAccount { success, msg ->
+                            isDeletingAccount = false
+                            if (success) showDeleteAccountDialog = false
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RedAccent)
+                ) {
+                    Text(if (isDeletingAccount) "Deleting..." else "Delete Permanently", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingAccount,
+                    onClick = { showDeleteAccountDialog = false }
+                ) {
                     Text("Cancel", color = TextSecondaryColor)
                 }
             }

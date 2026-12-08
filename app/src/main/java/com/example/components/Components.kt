@@ -540,6 +540,7 @@ fun MapHero(
     modifier: Modifier = Modifier,
     isMultipleBuses: Boolean = false,
     multipleBusOffsets: List<Pair<Float, Float>> = emptyList(), // Custom drift for other buses
+    fleetPlates: List<String> = emptyList(),
     customApiKey: String = ""
 ) {
     val apiKey = remember(customApiKey) {
@@ -610,7 +611,7 @@ fun MapHero(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            key(reloadTrigger) {
+            key(reloadTrigger, isMultipleBuses, busPlate, fleetPlates.joinToString(",")) {
                 AndroidView(
                     factory = { context ->
                         try {
@@ -627,10 +628,9 @@ fun MapHero(
                             )
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
-                            settings.databaseEnabled = true
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-                                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                            }
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
                             
                             webChromeClient = object : android.webkit.WebChromeClient() {
@@ -662,7 +662,13 @@ fun MapHero(
                                     }
                                 }
                             }
-                            loadDataWithBaseURL("https://appassets.androidplatform.net", getMapHtml(apiKey), "text/html", "UTF-8", null)
+                            loadDataWithBaseURL(
+                                "https://appassets.androidplatform.net",
+                                getMapHtml(apiKey = apiKey, busPlate = busPlate, fleetPlates = fleetPlates),
+                                "text/html",
+                                "UTF-8",
+                                null
+                            )
                             webViewRef = this
                         }
                     },
@@ -823,6 +829,11 @@ fun MapHero(
                 )
             }
         } else {
+            val activeFleetCount = when {
+                fleetPlates.isNotEmpty() -> fleetPlates.size
+                multipleBusOffsets.isNotEmpty() -> multipleBusOffsets.size
+                else -> 4
+            }
             // Admin Map Overlay info
             Box(
                 modifier = Modifier
@@ -834,7 +845,7 @@ fun MapHero(
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "4 ACTIVE FLEET BUSES",
+                    text = "$activeFleetCount ACTIVE FLEET BUS${if (activeFleetCount == 1) "" else "ES"}",
                     color = PurpleAccent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -916,7 +927,22 @@ fun MapHero(
     }
 }
 
-private fun getMapHtml(apiKey: String): String {
+private fun escapeJsString(value: String): String =
+    value
+        .replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\"", "\\\"")
+        .replace("\n", " ")
+        .replace("\r", " ")
+
+private fun getMapHtml(
+    apiKey: String,
+    busPlate: String = "KDE 732X",
+    fleetPlates: List<String> = emptyList()
+): String {
+    val escapedBusPlate = escapeJsString(busPlate.ifBlank { "Assigned Bus" })
+    val resolvedPlates = fleetPlates.ifEmpty { listOf("KDE 732X", "KDE 119A", "KDE 540R", "KDE 902Y") }
+    val platesJsArray = resolvedPlates.joinToString(", ") { "'${escapeJsString(it)}'" }
     return """
 <!DOCTYPE html>
 <html>
@@ -973,7 +999,7 @@ private fun getMapHtml(apiKey: String): String {
         var busMarker;
         var adminBuses = [];
         var adminColors = ['#4F8EF7', '#F59E0B', '#10B981', '#9333EA'];
-        var adminPlates = ['KDE 732X', 'KDE 119A', 'KDE 540R', 'KDE 902Y'];
+        var adminPlates = [$platesJsArray];
 
         var stopsData = [
             { id: "1", name: "Kawangware Stop", lat: -1.2825, lng: 36.7450, color: "#10B981" },
@@ -1077,7 +1103,7 @@ private fun getMapHtml(apiKey: String): String {
                     strokeColor: '#FFFFFF',
                     strokeWeight: 2
                 },
-                title: "Bus KDE 732X"
+                title: "Bus $escapedBusPlate"
             });
 
             setTimeout(function() {
@@ -1133,7 +1159,7 @@ private fun getMapHtml(apiKey: String): String {
                     weight: 2,
                     opacity: 1,
                     fillOpacity: 1
-                }).addTo(map).bindPopup("<b>Bus KDE 732X</b><br>Live Tracking", { className: 'custom-popup' });
+                }).addTo(map).bindPopup("<b>Bus $escapedBusPlate</b><br>Live Tracking", { className: 'custom-popup' });
 
                 setTimeout(function() {
                     map.invalidateSize();
@@ -1206,8 +1232,9 @@ private fun getMapHtml(apiKey: String): String {
             }
             adminBuses = [];
 
-            for (var i = 0; i < 4; i++) {
+            for (var i = 0; i < adminPlates.length; i++) {
                 var initialPos = getInterpolatedPoint(routeCoords, (i * 0.25) % 1.0);
+                var markerColor = adminColors[i % adminColors.length];
                 if (isGoogleMap) {
                     var m = new google.maps.Marker({
                         position: initialPos,
@@ -1215,7 +1242,7 @@ private fun getMapHtml(apiKey: String): String {
                         icon: {
                             path: google.maps.SymbolPath.CIRCLE,
                             scale: 9,
-                            fillColor: adminColors[i],
+                            fillColor: markerColor,
                             fillOpacity: 1,
                             strokeColor: '#FFFFFF',
                             strokeWeight: 2
@@ -1226,7 +1253,7 @@ private fun getMapHtml(apiKey: String): String {
                 } else {
                     var m = L.circleMarker([initialPos.lat, initialPos.lng], {
                         radius: 9,
-                        fillColor: adminColors[i],
+                        fillColor: markerColor,
                         color: '#FFFFFF',
                         weight: 2,
                         opacity: 1,

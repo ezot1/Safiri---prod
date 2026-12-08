@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -42,6 +44,10 @@ fun DriverDashboard(
     modifier: Modifier = Modifier
 ) {
     var activeTab by remember { mutableStateOf(0) } // 0: Route, 1: Boarding, 2: History
+
+    BackHandler(enabled = activeTab != 0) {
+        activeTab = 0
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -120,6 +126,10 @@ fun DriverRouteTab(viewModel: AppViewModel) {
     val currentUserName by viewModel.currentUserName.collectAsState()
     val mapsApiKey by viewModel.mapsApiKey.collectAsState()
 
+    val driverBusPlate by viewModel.driverAssignedBusPlate.collectAsState()
+    val students by viewModel.students.collectAsState()
+    val distanceKm by viewModel.distanceKm.collectAsState()
+
     val isLiveGpsActive by viewModel.isLiveGpsTrackingActive.collectAsState()
     val driverGpsLat by viewModel.driverGpsLat.collectAsState()
     val driverGpsLng by viewModel.driverGpsLng.collectAsState()
@@ -128,7 +138,14 @@ fun DriverRouteTab(viewModel: AppViewModel) {
     val locationErrorNotice by viewModel.locationErrorNotice.collectAsState()
     val rateLimitNotice by viewModel.rateLimitNotice.collectAsState()
 
+    val effectiveBusPlate = driverBusPlate.ifBlank {
+        students.firstOrNull { it.assignedBusPlate.isNotBlank() }?.assignedBusPlate.orEmpty()
+    }
+    val hasDriverOperationalData =
+        effectiveBusPlate.isNotBlank() || stops.isNotEmpty() || com.example.BuildConfig.DEBUG
+
     var locationPermissionDenied by remember { mutableStateOf(false) }
+    var showLocationDisclosureDialog by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -153,11 +170,13 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                 .fillMaxWidth()
                 .wrapContentHeight()
         ) {
-            if (com.example.BuildConfig.DEBUG) {
+            if (hasDriverOperationalData) {
                 MapHero(
                     progressPct = progress,
-                    busPlate = "KDE 732X",
-                    statusText = if (isLiveGpsActive) "Live GPS" else "Demo Route",
+                    busPlate = effectiveBusPlate.ifBlank {
+                        if (com.example.BuildConfig.DEBUG) "KDE 732X" else "Assigned Bus"
+                    },
+                    statusText = if (isLiveGpsActive) "Live GPS" else "Route Active",
                     etaMinutes = etaMinutes,
                     stops = stops,
                     customApiKey = mapsApiKey,
@@ -173,12 +192,14 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                 ) {
                     Text(
                         text = if (isLiveGpsActive) {
-                            "Live GPS is active. Map display requires an assigned route."
+                            "Live GPS is active. Assign a bus and students to show the route map."
                         } else {
                             "Live map tracking will be available when a bus is assigned."
                         },
                         color = TextSecondaryColor,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 24.dp)
                     )
                 }
             }
@@ -199,8 +220,11 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                         .border(1.dp, BorderColor, RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
+                    val badgePlate = effectiveBusPlate.ifBlank {
+                        if (com.example.BuildConfig.DEBUG) "KDE 732X" else ""
+                    }
                     Text(
-                        text = if (com.example.BuildConfig.DEBUG) "KDE 732X • $currentUserName" else currentUserName,
+                        text = if (badgePlate.isNotBlank()) "$badgePlate • $currentUserName" else currentUserName,
                         color = TextPrimaryColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -303,14 +327,13 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (isLiveGpsActive && com.example.BuildConfig.DEBUG) {
-                            "Lat ${"%.5f".format(driverGpsLat)}, Lng ${"%.5f".format(driverGpsLng)} • $driverSpeedKmh km/h"
-                        } else if (isLiveGpsActive) {
-                            "Device GPS is active. Server sync requires an assigned bus."
-                        } else if (com.example.BuildConfig.DEBUG) {
-                            "Using route schedule estimate until device GPS is enabled"
-                        } else {
-                            "Live GPS reporting requires an assigned bus"
+                        text = when {
+                            isLiveGpsActive ->
+                                "Lat ${"%.5f".format(driverGpsLat)}, Lng ${"%.5f".format(driverGpsLng)} • $driverSpeedKmh km/h"
+                            hasDriverOperationalData ->
+                                "Using route schedule estimate until device GPS is enabled"
+                            else ->
+                                "Live GPS reporting will sync once a bus is assigned"
                         },
                         color = TextSecondaryColor,
                         fontSize = 11.sp
@@ -327,19 +350,7 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                             locationPermissionDenied = false
                             viewModel.startDriverGpsTracking()
                         } else {
-                            val requested = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                )
-                            } else {
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            }
-                            permissionLauncher.launch(requested)
+                            showLocationDisclosureDialog = true
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -373,15 +384,27 @@ fun DriverRouteTab(viewModel: AppViewModel) {
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (com.example.BuildConfig.DEBUG) {
+        if (hasDriverOperationalData) {
+            val totalStudentsCount = students.size.coerceAtLeast(1)
+            val aboardDisplay = if (com.example.BuildConfig.DEBUG && students.size == 6) {
+                "${12 + boardedCount} / 22"
+            } else {
+                "$boardedCount / $totalStudentsCount"
+            }
+            val nextStopDisplay = driverNextStopName.ifBlank {
+                stops.firstOrNull { !it.isCompleted }?.name ?: "Complete"
+            }
+            val completedStopsCount = stops.count { it.isCompleted }
+            val totalStopsCount = stops.size.coerceAtLeast(1)
+
             SafiriCard(testTag = "driver_metrics_card") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    MetricTile(label = "ABOARD", value = "${12 + boardedCount} / 22", modifier = Modifier.weight(1f))
+                    MetricTile(label = "ABOARD", value = aboardDisplay, modifier = Modifier.weight(1f))
                     Spacer(modifier = Modifier.width(6.dp))
-                    MetricTile(label = "NEXT STOP", value = if (kilimaniComplete) "Upper Hill" else "Kilimani", modifier = Modifier.weight(1.2f))
+                    MetricTile(label = "NEXT STOP", value = nextStopDisplay, modifier = Modifier.weight(1.2f))
                     Spacer(modifier = Modifier.width(6.dp))
                     MetricTile(label = "ETA", value = "${etaMinutes}m", modifier = Modifier.weight(0.8f))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -401,20 +424,28 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
-                RouteChecklistRow(name = "Kawangware Stop", done = true, active = false, label = "Completed")
-                RouteChecklistRow(name = "Westlands Mall Bay", done = true, active = false, label = "Completed")
-                RouteChecklistRow(
-                    name = "Kilimani Bus Bay",
-                    done = kilimaniComplete,
-                    active = !kilimaniComplete,
-                    label = if (kilimaniComplete) "Completed" else "Next stop"
-                )
-                RouteChecklistRow(
-                    name = "Upper Hill Junction",
-                    done = false,
-                    active = kilimaniComplete,
-                    label = if (kilimaniComplete) "Next stop" else "Pending"
-                )
+                if (stops.isNotEmpty()) {
+                    val firstPendingIndex = stops.indexOfFirst { !it.isCompleted }
+                    stops.forEachIndexed { idx, stop ->
+                        val isNext = !stop.isCompleted && (stop.isCurrent || idx == firstPendingIndex)
+                        RouteChecklistRow(
+                            name = stop.name,
+                            done = stop.isCompleted,
+                            active = isNext,
+                            label = when {
+                                stop.isCompleted -> "Completed"
+                                isNext -> "Next stop"
+                                else -> "Pending"
+                            }
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "No stops scheduled yet for this bus.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -429,15 +460,21 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
-                SummaryLabelRow(label = "Departure Time", value = "03:45 PM")
-                SummaryLabelRow(label = "Distance Traveled So Far", value = "3.2 km")
-                SummaryLabelRow(label = "Stops Completed", value = if (kilimaniComplete) "3 / 4" else "2 / 4")
-                SummaryLabelRow(label = "Students Confirmed Aboard", value = "${boardedCount} / 6 checklist boarded")
+                SummaryLabelRow(
+                    label = "Assigned Bus Plate",
+                    value = effectiveBusPlate.ifBlank { "Pending Assignment" }
+                )
+                SummaryLabelRow(label = "Distance Remaining", value = "${distanceKm} km")
+                SummaryLabelRow(label = "Stops Completed", value = "$completedStopsCount / $totalStopsCount")
+                SummaryLabelRow(
+                    label = "Students Confirmed Aboard",
+                    value = "$boardedCount / $totalStudentsCount boarded"
+                )
             }
         } else {
             SafiriCard(testTag = "driver_route_unavailable_card") {
                 Text(
-                    text = "Route, passenger, and trip metrics will appear after a bus and route are assigned.",
+                    text = "Route, passenger, and trip metrics will appear after a bus and students are assigned.",
                     color = TextSecondaryColor,
                     fontSize = 13.sp
                 )
@@ -445,6 +482,67 @@ fun DriverRouteTab(viewModel: AppViewModel) {
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    if (showLocationDisclosureDialog) {
+        AlertDialog(
+            onDismissRequest = { showLocationDisclosureDialog = false },
+            containerColor = SurfaceColor,
+            modifier = Modifier.testTag("driver_location_disclosure_dialog"),
+            title = {
+                Text(
+                    text = "LIVE SHUTTLE LOCATION DISCLOSURE",
+                    color = TextPrimaryColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Safiri collects precise device location while Live GPS is enabled so assigned parents and school dispatchers can follow your shuttle route and arrival ETA.",
+                        color = TextSecondaryColor,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        text = "Location sharing runs only when you tap Enable GPS, displays an active notification with a Stop Sharing button, and stops immediately when you disable GPS or sign out.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLocationDisclosureDialog = false
+                        val requested = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            )
+                        } else {
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        }
+                        permissionLauncher.launch(requested)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GreenAccent),
+                    modifier = Modifier.testTag("driver_location_disclosure_continue_btn")
+                ) {
+                    Text("Continue", color = BackgroundColor, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocationDisclosureDialog = false }) {
+                    Text("Not Now", color = TextSecondaryColor)
+                }
+            }
+        )
     }
 }
 
@@ -458,6 +556,14 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
     val boardedCount by viewModel.boardedCount.collectAsState()
     val kilimaniComplete by viewModel.kilimaniComplete.collectAsState()
     val driverNextStopName by viewModel.driverNextStopName.collectAsState()
+    val driverBusPlate by viewModel.driverAssignedBusPlate.collectAsState()
+    val stops by viewModel.routeStops.collectAsState()
+
+    val effectiveBusPlate = driverBusPlate.ifBlank {
+        students.firstOrNull { it.assignedBusPlate.isNotBlank() }?.assignedBusPlate.orEmpty()
+    }
+    val hasBoardingData =
+        students.isNotEmpty() || effectiveBusPlate.isNotBlank() || com.example.BuildConfig.DEBUG
 
     ScrollView(
         modifier = Modifier.fillMaxSize(),
@@ -480,8 +586,8 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
         }
 
         Text(
-            text = if (com.example.BuildConfig.DEBUG) {
-                "Verify Kilimani students as they climb aboard the bus"
+            text = if (hasBoardingData) {
+                "Verify assigned students as they board ${effectiveBusPlate.ifBlank { "the shuttle" }}"
             } else {
                 "Assigned students will appear here when a route is configured."
             },
@@ -490,18 +596,19 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
             modifier = Modifier.padding(bottom = 16.dp)
         )
 
-        if (com.example.BuildConfig.DEBUG) {
+        if (hasBoardingData) {
+            val totalStudentsChecklist = students.size.coerceAtLeast(1)
             SafiriCard(testTag = "boarding_progress_card") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Checklist Progress", color = TextPrimaryColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("$boardedCount / 6 boarded", color = GreenAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("$boardedCount / $totalStudentsChecklist boarded", color = GreenAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 LinearProgressIndicator(
-                    progress = { boardedCount.toFloat() / 6f },
+                    progress = { (boardedCount.toFloat() / totalStudentsChecklist.toFloat()).coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)
@@ -516,7 +623,7 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
             // Student checklist card
             SafiriCard(testTag = "students_checklist_card") {
                 Text(
-                    text = "KILIMANI CHECKLIST",
+                    text = if (effectiveBusPlate.isNotBlank()) "BUS $effectiveBusPlate BOARDING ROSTER" else "BOARDING CHECKLIST",
                     color = TextTertiaryColor,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -696,7 +803,8 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Mark Kilimani complete button
+                val activeStopLabel = stops.firstOrNull { !it.isCompleted }?.name
+                    ?: driverNextStopName.ifBlank { "Current Stop" }
                 Button(
                     onClick = { viewModel.setKilimaniComplete() },
                     enabled = !kilimaniComplete,
@@ -711,7 +819,7 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
-                        text = if (kilimaniComplete) "Kilimani complete ✓" else "Mark Kilimani complete",
+                        text = if (kilimaniComplete) "Stop pickup complete ✓" else "Mark $activeStopLabel complete",
                         color = if (kilimaniComplete) TextSecondaryColor else BackgroundColor,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
@@ -723,6 +831,8 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
 
             // Reveal Next Stop card when complete
             AnimatedVisibility(visible = kilimaniComplete) {
+                val nextStopDisplay = stops.firstOrNull { !it.isCompleted }?.name
+                    ?: driverNextStopName.ifBlank { "School Destination" }
                 SafiriCard(testTag = "next_stop_card") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -739,13 +849,13 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Upper Hill Junction drop-off",
+                        text = nextStopDisplay,
                         color = TextPrimaryColor,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Expected arrivals: 04:25 PM • 14 kids scheduled to alight. Verify all baggage handles before releasing emergency pneumatic doors.",
+                        text = "Proceed along your assigned corridor and confirm seatbelts and attendance before opening doors at $nextStopDisplay.",
                         color = TextSecondaryColor,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
@@ -773,6 +883,16 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
 // ==========================================
 @Composable
 fun DriverHistoryTab(viewModel: AppViewModel) {
+    val context = LocalContext.current
+    val students by viewModel.students.collectAsState()
+    val stops by viewModel.routeStops.collectAsState()
+    val journeyEvents by viewModel.journeyEvents.collectAsState()
+    val boardedCount by viewModel.boardedCount.collectAsState()
+    val driverBusPlate by viewModel.driverAssignedBusPlate.collectAsState()
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
+
     ScrollView(
         modifier = Modifier.fillMaxSize(),
         contentContainerStyle = Modifier.padding(16.dp)
@@ -784,7 +904,7 @@ fun DriverHistoryTab(viewModel: AppViewModel) {
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Analyze weekly logs & schedule ratings",
+            text = "Analyze trip logs & boarding performance",
             color = TextSecondaryColor,
             fontSize = 13.sp,
             modifier = Modifier.padding(bottom = 16.dp)
@@ -866,17 +986,202 @@ fun DriverHistoryTab(viewModel: AppViewModel) {
                 SummaryLabelRow("Students Transported", "484 kids")
                 SummaryLabelRow("Odometer Distance covered", "312 km")
             }
+        } else if (students.isNotEmpty() || journeyEvents.isNotEmpty()) {
+            val droppedOffCount = students.count { it.status == StudentStatus.DROPPED_OFF }
+            val absentCount = students.count { it.status == StudentStatus.ABSENT }
+            val completedStops = stops.count { it.isCompleted }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MetricTile(label = "BOARDED", value = "$boardedCount", modifier = Modifier.weight(1f))
+                MetricTile(label = "ARRIVED", value = "$droppedOffCount", modifier = Modifier.weight(1f))
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            SafiriCard(testTag = "monthly_stats_card") {
+                Text(
+                    text = "ACTIVE SHIFT SUMMARY",
+                    color = TextTertiaryColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                SummaryLabelRow("Assigned Bus", driverBusPlate.ifBlank { "Pending" })
+                SummaryLabelRow("Assigned Students", "${students.size}")
+                SummaryLabelRow("Marked Absent", "$absentCount")
+                SummaryLabelRow("Stops Completed", "$completedStops / ${stops.size.coerceAtLeast(1)}")
+            }
+
+            if (journeyEvents.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                SafiriCard(testTag = "recent_trips_history_card") {
+                    Text(
+                        text = "RECENT BOARDING EVENTS",
+                        color = TextTertiaryColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    journeyEvents.take(10).forEach { ev ->
+                        val studentLabel = students.find { it.id == ev.studentId }?.name ?: ev.stopName
+                        TripHistoryRow(
+                            date = studentLabel,
+                            duration = "${ev.stopName} • ${ev.timestamp}",
+                            delay = ev.eventType.name,
+                            color = GreenAccent
+                        )
+                    }
+                }
+            }
         } else {
             SafiriCard(testTag = "driver_history_unavailable_card") {
                 Text(
-                    text = "Trip history and performance metrics will appear after completed trips are recorded.",
+                    text = "Trip history and performance metrics will appear after completed trips or boarding events are recorded.",
                     color = TextSecondaryColor,
                     fontSize = 13.sp
                 )
             }
         }
 
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SafiriCard(testTag = "driver_privacy_account_card") {
+            Text(
+                text = "PRIVACY & ACCOUNT",
+                color = TextTertiaryColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showPrivacyDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("driver_privacy_info_button"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Filled.PrivacyTip, contentDescription = "Privacy & Data Safety", tint = AccentBlue)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Privacy & Data Safety", color = TextPrimaryColor, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { showDeleteAccountDialog = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAccent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("driver_delete_account_button"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = "Delete Account", tint = RedAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Delete Account", color = RedAccent, fontWeight = FontWeight.Bold)
+            }
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            containerColor = SurfaceColor,
+            title = {
+                Text(
+                    text = "PRIVACY & DATA SAFETY",
+                    color = TextPrimaryColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "• Account & Identity: Your name, email, and driver assignment are used to authenticate your portal session.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "• Live Shuttle Location: GPS coordinates are shared only while Live GPS tracking is active and are visible solely to your school dispatch and assigned parents.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "• Data Control: You can stop GPS sharing at any time from the notification bar or delete your account below.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showPrivacyDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = GreenAccent)
+                ) {
+                    Text("Close", color = BackgroundColor, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
+            containerColor = SurfaceColor,
+            modifier = Modifier.testTag("driver_delete_account_confirm_dialog"),
+            title = {
+                Text(
+                    text = "DELETE ACCOUNT?",
+                    color = RedAccent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently deletes your Safiri login profile, notification tokens, and local preferences from this device. School fleet records remain managed by your school administrator.",
+                    color = TextSecondaryColor,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDeletingAccount,
+                    onClick = {
+                        isDeletingAccount = true
+                        viewModel.deleteCurrentAccount { success, msg ->
+                            isDeletingAccount = false
+                            if (success) showDeleteAccountDialog = false
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RedAccent)
+                ) {
+                    Text(if (isDeletingAccount) "Deleting..." else "Delete Permanently", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingAccount,
+                    onClick = { showDeleteAccountDialog = false }
+                ) {
+                    Text("Cancel", color = TextSecondaryColor)
+                }
+            }
+        )
     }
 }
 

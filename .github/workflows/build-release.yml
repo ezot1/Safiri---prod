@@ -38,30 +38,55 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Decode Keystore (if provided in secrets)
-        if: env.KEYSTORE_BASE64 != ''
+      - name: Decode google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json. Set the GOOGLE_SERVICES_JSON_BASE64 GitHub Actions secret."
+            exit 1
+          fi
+
+      - name: Decode and validate release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          fi
+          if [ ! -f my-upload-key.jks ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing release signing configuration. Configure KEYSTORE_BASE64, STORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD secrets."
+            exit 1
+          fi
 
       - name: Build Android App Bundle (.aab for Google Play)
+        if: github.event_name != 'workflow_dispatch' || inputs.build_type == 'all' || inputs.build_type == 'aab'
         env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
-        run: ./gradlew bundleRelease --no-daemon --stacktrace
+        run: ./gradlew bundleRelease -PrequireReleaseSigning=true --no-daemon --stacktrace
 
       - name: Build Release APK
+        if: github.event_name != 'workflow_dispatch' || inputs.build_type == 'all' || inputs.build_type == 'apk'
         env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        run: ./gradlew assembleRelease -PrequireReleaseSigning=true --no-daemon --stacktrace
 
       - name: Upload Release AAB to Artifacts
+        if: (github.event_name != 'workflow_dispatch' || inputs.build_type == 'all' || inputs.build_type == 'aab')
         uses: actions/upload-artifact@v4
         with:
           name: safiri-release-aab
@@ -69,6 +94,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Release APK to Artifacts
+        if: (github.event_name != 'workflow_dispatch' || inputs.build_type == 'all' || inputs.build_type == 'apk')
         uses: actions/upload-artifact@v4
         with:
           name: safiri-release-apk

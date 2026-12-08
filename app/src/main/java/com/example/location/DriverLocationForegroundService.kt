@@ -35,6 +35,8 @@ class DriverLocationForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            locationJob?.cancel()
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -147,6 +149,18 @@ class DriverLocationForegroundService : Service() {
                     this,
                     0,
                     Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .addAction(
+                0,
+                "Stop Sharing",
+                PendingIntent.getService(
+                    this,
+                    1,
+                    Intent(this, DriverLocationForegroundService::class.java).apply {
+                        action = ACTION_STOP
+                    },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )

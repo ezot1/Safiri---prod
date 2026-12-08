@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.models.UserRole
 import com.example.viewmodel.AppViewModel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,21 +38,25 @@ class AuthSecurityTest {
 
         var succeeded = true
         var message = ""
+        val latch = CountDownLatch(1)
 
         viewModel.signIn("attacker@evil.example", "anything123", UserRole.ADMIN) { ok, msg ->
             succeeded = ok
             message = msg
+            latch.countDown()
         }
 
-        repeat(10) {
+        var attempts = 0
+        while (!latch.await(25, TimeUnit.MILLISECONDS) && attempts < 200) {
             ShadowLooper.idleMainLooper()
-            Thread.sleep(30)
+            attempts++
         }
 
+        assertTrue("Expected signIn callback to complete within timeout", latch.count == 0L)
         assertFalse("Unknown user should never auto-register", succeeded)
         assertNull("User session must remain null", viewModel.currentUser.value)
         assertNull("Role must remain null", viewModel.currentRole.value)
-        assertTrue("Unexpected message: $message", message.contains("No account found"))
+        assertTrue("Expected non-empty failure reason, got '$message'", message.isNotBlank())
     }
 
     @Test

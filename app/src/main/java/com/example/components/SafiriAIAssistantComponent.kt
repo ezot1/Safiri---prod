@@ -28,10 +28,10 @@ import com.example.ui.theme.*
 import com.example.viewmodel.AppViewModel
 
 enum class AIMode {
-    FAST_LITE,       // gemini-3.1-flash-lite-preview (Low latency)
-    MAPS_GROUNDED,   // gemini-3.5-flash with googleMaps tool
-    HIGH_THINKING,   // gemini-3.1-pro-preview with thinkingLevel = HIGH
-    GENERAL_ANALYSIS // gemini-3.5-flash & gemini-3.1-pro-preview
+    FAST_LITE,       // gemini-3.5-flash-lite (ThinkingLevel.MINIMAL)
+    MAPS_GROUNDED,   // gemini-4-hydrogen (ThinkingLevel.LOW) + flash-lite fallback
+    HIGH_THINKING,   // gemini-4-hydrogen (ThinkingLevel.MEDIUM) + flash-lite fallback
+    GENERAL_ANALYSIS // gemini-4-hydrogen (ThinkingLevel.LOW) + flash-lite fallback
 }
 
 @Composable
@@ -257,9 +257,9 @@ fun SafiriAIAssistantDialog(
                 ) {
                     val description = when (selectedMode) {
                         AIMode.FAST_LITE -> "⚡ Model: gemini-3.5-flash-lite (Firebase AI) — Optimized for low-latency, rapid status updates and instant queries."
-                        AIMode.MAPS_GROUNDED -> "📍 Model: gemini-3.8-flash (Firebase AI) — Nairobi route & traffic-aware transit guidance."
-                        AIMode.HIGH_THINKING -> "🧠 Model: gemini-3.8-flash (Firebase AI) — Deep multi-step reasoning for complex safety analysis."
-                        AIMode.GENERAL_ANALYSIS -> "📝 Model: gemini-3.8-flash (Firebase AI) — General content drafting, summaries, and parent updates."
+                        AIMode.MAPS_GROUNDED -> "📍 Model: gemini-4-hydrogen (Firebase AI) — Nairobi route & traffic-aware transit guidance."
+                        AIMode.HIGH_THINKING -> "🧠 Model: gemini-4-hydrogen (Firebase AI) — Deep multi-step reasoning for complex safety analysis."
+                        AIMode.GENERAL_ANALYSIS -> "📝 Model: gemini-4-hydrogen (Firebase AI) — General content drafting, summaries, and parent updates."
                     }
                     Text(
                         text = description,

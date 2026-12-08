@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -35,6 +36,11 @@ class SafiriRepositoryRuleTest : FirestoreEmulatorTestBase() {
         assertNotNull(fetched)
         assertEquals("Alice Kamau", fetched?.displayName)
         assertEquals("PARENT", fetched?.role)
+
+        val deleteResult = withTimeout(DEFAULT_TIMEOUT_MS) { repo.deleteUserAccountData(uid) }
+        assertTrue("Profile delete failed: ${deleteResult.exceptionOrNull()}", deleteResult.isSuccess)
+        val afterDelete = withTimeout(DEFAULT_TIMEOUT_MS) { repo.getUserProfile(uid) }.getOrThrow()
+        assertNull(afterDelete)
     }
 
     @Test
@@ -43,6 +49,7 @@ class SafiriRepositoryRuleTest : FirestoreEmulatorTestBase() {
         val repo = SafiriFirestoreRepository(firestore)
         val studentId = "st_${UUID.randomUUID().toString().replace("-", "")}"
 
+        // Parents can register a pending student without pre-assigning a bus or driver
         val student = FirestoreStudent(
             id = studentId,
             parentUid = aliceUid,
@@ -51,8 +58,8 @@ class SafiriRepositoryRuleTest : FirestoreEmulatorTestBase() {
             parentName = "Alice Kamau",
             parentEmail = ALICE_EMAIL,
             parentPhone = "0712345678",
-            assignedBusPlate = "KDE 732X",
-            assignedDriverName = "Erick Mwangi",
+            assignedBusPlate = "",
+            assignedDriverName = "",
             pickupStop = "Kilimani Stop",
             dropoffStop = "St. Mary's Academy",
             status = "NOT_BOARDED",
@@ -83,8 +90,8 @@ class SafiriRepositoryRuleTest : FirestoreEmulatorTestBase() {
             parentName = "Alice Kamau",
             parentEmail = ALICE_EMAIL,
             parentPhone = "0712345678",
-            assignedBusPlate = "KDE 732X",
-            assignedDriverName = "Erick Mwangi",
+            assignedBusPlate = "",
+            assignedDriverName = "",
             pickupStop = "Kilimani Stop",
             dropoffStop = "St. Mary's Academy",
             status = "NOT_BOARDED"
@@ -120,6 +127,13 @@ class SafiriRepositoryRuleTest : FirestoreEmulatorTestBase() {
     @Test
     fun sendInterportalMessage_parentRoleSucceeds_driverSpoofDenied() = runBlocking {
         val aliceUid = signInTestUser(ALICE_EMAIL)
+        val studentId = "st_msg_${UUID.randomUUID().toString().replace("-", "")}"
+        seedStudentWithAssignedBus(
+            studentId = studentId,
+            parentUid = aliceUid,
+            busPlate = "KDE 732X",
+            driverName = "Erick Mwangi"
+        )
         val repo = SafiriFirestoreRepository(firestore)
         val msgId = "msg_${UUID.randomUUID().toString().replace("-", "")}"
 
@@ -133,6 +147,7 @@ class SafiriRepositoryRuleTest : FirestoreEmulatorTestBase() {
                     senderRole = "PARENT",
                     recipientRole = "DRIVER",
                     targetBusPlate = "KDE 732X",
+                    studentId = studentId,
                     content = "Ready at Kilimani stop",
                     displayTime = "7:05 AM"
                 )

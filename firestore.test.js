@@ -342,6 +342,10 @@ test("Shadow update & PII isolation: Bob cannot read Alice's profile, Alice cann
       updatedAt: serverTimestamp(),
     })
   );
+
+  // Cross-user profile delete must fail, self-delete must succeed
+  await assertFails(bobDb.collection("users").doc(PARENT_ALICE).delete());
+  await assertSucceeds(aliceDb.collection("users").doc(PARENT_ALICE).delete());
 });
 
 test("Email spoofing test: unverified admin email token is rejected", async () => {

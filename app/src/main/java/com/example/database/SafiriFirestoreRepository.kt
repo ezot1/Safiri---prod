@@ -71,6 +71,32 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateUserProfile(
+        uid: String,
+        displayName: String,
+        phone: String?
+    ): Result<Unit> {
+        val path = "$COLLECTION_USERS/$uid"
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "displayName" to displayName.trim(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!phone.isNullOrBlank()) {
+                updates["phone"] = phone.trim()
+            }
+            db.collection(COLLECTION_USERS).document(uid)
+                .update(updates)
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveDeviceMessagingToken(uid: String, token: String): Result<Unit> {
         val tokenId = tokenDocumentId(token)
         val path = "$COLLECTION_USERS/$uid/$COLLECTION_DEVICE_TOKENS/$tokenId"
@@ -100,6 +126,21 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         return try {
             db.collection(COLLECTION_USERS).document(uid)
                 .collection(COLLECTION_DEVICE_TOKENS).document(tokenId)
+                .delete()
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserAccountData(uid: String): Result<Unit> {
+        val path = "$COLLECTION_USERS/$uid"
+        return try {
+            db.collection(COLLECTION_USERS).document(uid)
                 .delete()
                 .awaitResult()
             Result.success(Unit)
@@ -218,6 +259,33 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                         "pickupStop" to pickupStop,
                         "dropoffStop" to dropoffStop,
                         "schoolName" to dropoffStop,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateStudentParentDetailsByAdmin(
+        studentId: String,
+        parentName: String,
+        parentEmail: String,
+        parentPhone: String
+    ): Result<Unit> {
+        val path = "$COLLECTION_STUDENTS/$studentId"
+        return try {
+            db.collection(COLLECTION_STUDENTS).document(studentId)
+                .update(
+                    mapOf(
+                        "parentName" to parentName.trim(),
+                        "parentEmail" to parentEmail.trim().lowercase(),
+                        "parentPhone" to parentPhone.trim(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -487,6 +555,57 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // --- DRIVERS ---
+
+    fun observeDriverRecord(driverUid: String): Flow<FirestoreDriverRecord?> =
+        db.collection(COLLECTION_DRIVERS)
+            .document(driverUid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObject(
+                    FirestoreDriverRecord::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+
+    fun observeAllDrivers(): Flow<List<FirestoreDriverRecord>> =
+        db.collection(COLLECTION_DRIVERS)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    FirestoreDriverRecord::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+
+    suspend fun upsertDriverRecord(record: FirestoreDriverRecord): Result<Unit> {
+        val path = "$COLLECTION_DRIVERS/${record.uid}"
+        return try {
+            val docRef = db.collection(COLLECTION_DRIVERS).document(record.uid)
+            val existing = docRef.get().awaitResult()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "name" to record.name,
+                        "busPlate" to record.busPlate,
+                        "yearsExperience" to record.yearsExperience,
+                        "onTimePct" to record.onTimePct,
+                        "active" to record.active,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitResult()
+            } else {
+                docRef.set(record.toCreateMap()).awaitResult()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- FLEET BUSES ---
 
     fun observeActiveFleetBuses(): Flow<List<FirestoreFleetBus>> =
@@ -499,6 +618,31 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
             }
+
+    fun observeAllFleetBuses(): Flow<List<FirestoreFleetBus>> =
+        db.collection(COLLECTION_FLEET_BUSES)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    FirestoreFleetBus::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+
+    suspend fun upsertFleetBus(busId: String, bus: FirestoreFleetBus): Result<Unit> {
+        val path = "$COLLECTION_FLEET_BUSES/$busId"
+        return try {
+            db.collection(COLLECTION_FLEET_BUSES).document(busId)
+                .set(bus.toCreateMap())
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
 
     suspend fun getFleetBusForDriver(driverUid: String): Result<FirestoreFleetBus?> {
         val path = COLLECTION_FLEET_BUSES

@@ -29,6 +29,9 @@ interface UserDao {
 
     @Query("SELECT * FROM users")
     suspend fun getAllUsers(): List<UserEntity>
+
+    @Query("DELETE FROM users WHERE email = :email")
+    suspend fun deleteUserByEmail(email: String)
 }
 
 @Database(entities = [UserEntity::class], version = 1, exportSchema = false)

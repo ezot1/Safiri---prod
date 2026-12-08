@@ -1,29 +1,19 @@
 # ProGuard Rules for Safiri Production Release
 
 # Preserve Line Numbers for Crash Reporting / Play Console De-obfuscation
--keepattributes SourceFile,LineNumberTable
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 -renamesourcefileattribute SourceFile
 
 # Kotlin Coroutines & Reflection
 -keepnames class kotlinx.coroutines.** { *; }
 -keepclassmembers class kotlinx.coroutines.** { *; }
 
-# Moshi JSON Converter
--keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
--dontwarn javax.annotation.**
--keep class com.squareup.moshi.** { *; }
--keep interface com.squareup.moshi.** { *; }
--keepclassmembers class * {
-    @com.squareup.moshi.Json *;
-}
-
 # Room Database
 -keepclassmembers class * extends androidx.room.RoomDatabase { *; }
 -dontwarn androidx.room.paging.**
 -keep class * extends androidx.room.RoomDatabase
 
-# Firebase (Auth, Firestore, App Check)
--keepattributes *Annotation*
+# Firebase (Auth, Firestore, App Check, AI Logic, Messaging, Functions)
 -dontwarn com.google.firebase.**
 -keep class com.google.firebase.** { *; }
 
@@ -39,6 +29,6 @@
     <init>(...);
 }
 
-# Google Play Services & Maps
+# Google Play Services & Credential Manager
 -keep class com.google.android.gms.** { *; }
 -dontwarn com.google.android.gms.**

@@ -2,11 +2,20 @@ package com.example.network
 
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -15,22 +24,69 @@ object GeminiRepository {
 
     private const val TAG = "GeminiRepository"
     private const val MAX_PROMPT_CHARS = 800
-    private const val AI_TIMEOUT_MS = 60_000L
+    private const val PRIMARY_TIMEOUT_MS = 25_000L
+    private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+    private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
+    private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+
+    private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+    private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+    private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+        "unavailable",
+        "overloaded",
+        "high demand",
+        "resource exhausted",
+        "resource_exhausted",
+        "quota",
+        "rate limit",
+        "too many requests",
+        "deadline exceeded"
+    )
 
     private val inFlightMutex = Mutex()
 
-    private val fastModel by lazy {
+    private val sharedSystemInstruction = content {
+        text(
+            "You are Safiri Transit AI, a helpful school transport and Nairobi mobility assistant. " +
+                "Provide concise, accurate, safety-first guidance for parents, drivers, and school administrators."
+        )
+    }
+
+    private val fastLiteModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
+            modelName = FALLBACK_MODEL_NAME,
+            systemInstruction = sharedSystemInstruction,
             generationConfig = generationConfig {
                 temperature = 0.3f
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             }
         )
     }
 
-    private val generalModel by lazy {
+    private val primaryLowThinkingModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash"
+            modelName = PRIMARY_MODEL_NAME,
+            systemInstruction = sharedSystemInstruction,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val primaryMediumThinkingModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            systemInstruction = sharedSystemInstruction,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MEDIUM
+                }
+            }
         )
     }
 
@@ -43,22 +99,72 @@ object GeminiRepository {
         return null
     }
 
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun streamText(model: GenerativeModel, prompt: String): String {
+        val buffer = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) {
+                buffer.append(delta)
+            }
+        }
+        return buffer.toString().trim()
+    }
+
+    private suspend fun runWithFallback(
+        primary: GenerativeModel = primaryLowThinkingModel,
+        fallback: GenerativeModel = fastLiteModel,
+        prompt: String
+    ): String {
+        try {
+            val result = withTimeout(PRIMARY_TIMEOUT_MS) { streamText(primary, prompt) }
+            if (result.isNotBlank()) return result
+            Log.w(TAG, "Primary model returned blank text; falling back to $FALLBACK_MODEL_NAME")
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        }
+
+        val fallbackText = withTimeout(FALLBACK_TIMEOUT_MS) { streamText(fallback, prompt) }
+        return fallbackText.takeIf { it.isNotBlank() } ?: "Model returned an empty response."
+    }
+
     /**
-     * Low-Latency Fast Assistant using gemini-3.5-flash-lite via Firebase AI Logic.
+     * Low-Latency Fast Assistant using gemini-3.5-flash-lite (ThinkingLevel.MINIMAL).
      */
     suspend fun generateFastResponse(prompt: String): String = withContext(Dispatchers.IO) {
         validatePrompt(prompt)?.let { return@withContext it }
         executeGuarded {
-            val response = withTimeout(AI_TIMEOUT_MS) {
-                fastModel.generateContent(prompt.trim())
+            val text = withTimeout(PRIMARY_TIMEOUT_MS) {
+                streamText(fastLiteModel, prompt.trim())
             }
-            response.text?.takeIf { it.isNotBlank() }
-                ?: "Model returned an empty response."
+            text.takeIf { it.isNotBlank() } ?: "Model returned an empty response."
         }
     }
 
     /**
-     * Location-aware Transit Assistant using gemini-3.8-flash via Firebase AI Logic.
+     * Location-aware Transit Assistant using gemini-4-hydrogen (ThinkingLevel.LOW) + gemini-3.5-flash-lite failover.
      */
     suspend fun generateMapsGroundedResponse(
         prompt: String,
@@ -67,55 +173,39 @@ object GeminiRepository {
         validatePrompt(prompt)?.let { return@withContext it }
         val fullPrompt = "Transit location context: $userLocation. Provide practical local route and traffic guidance for this query: ${prompt.trim()}"
         executeGuarded {
-            val response = withTimeout(AI_TIMEOUT_MS) {
-                generalModel.generateContent(fullPrompt)
-            }
-            response.text?.takeIf { it.isNotBlank() }
-                ?: "Model returned an empty response."
+            runWithFallback(primary = primaryLowThinkingModel, prompt = fullPrompt)
         }
     }
 
     /**
-     * High Thinking / Structured Safety Analysis using gemini-3.8-flash via Firebase AI Logic.
+     * High Thinking / Structured Safety Analysis using gemini-4-hydrogen (ThinkingLevel.MEDIUM) + gemini-3.5-flash-lite failover.
      */
     suspend fun generateHighThinkingResponse(prompt: String): String = withContext(Dispatchers.IO) {
         validatePrompt(prompt)?.let { return@withContext it }
         val analysisPrompt = "Think step by step and provide a structured safety, risk, and contingency analysis for: ${prompt.trim()}"
         executeGuarded {
-            val response = withTimeout(AI_TIMEOUT_MS) {
-                generalModel.generateContent(analysisPrompt)
-            }
-            response.text?.takeIf { it.isNotBlank() }
-                ?: "Model returned an empty response."
+            runWithFallback(primary = primaryMediumThinkingModel, prompt = analysisPrompt)
         }
     }
 
     /**
-     * General tasks using gemini-3.8-flash via Firebase AI Logic.
+     * General tasks using gemini-4-hydrogen (ThinkingLevel.LOW) + gemini-3.5-flash-lite failover.
      */
     suspend fun generateGeneralResponse(prompt: String): String = withContext(Dispatchers.IO) {
         validatePrompt(prompt)?.let { return@withContext it }
         executeGuarded {
-            val response = withTimeout(AI_TIMEOUT_MS) {
-                generalModel.generateContent(prompt.trim())
-            }
-            response.text?.takeIf { it.isNotBlank() }
-                ?: "Model returned an empty response."
+            runWithFallback(primary = primaryLowThinkingModel, prompt = prompt.trim())
         }
     }
 
     /**
-     * Complex Reasoning & Analysis using gemini-3.8-flash via Firebase AI Logic.
+     * Complex Reasoning & Analysis using gemini-4-hydrogen (ThinkingLevel.MEDIUM) + gemini-3.5-flash-lite failover.
      */
     suspend fun generateComplexAnalysis(prompt: String): String = withContext(Dispatchers.IO) {
         validatePrompt(prompt)?.let { return@withContext it }
         val analysisPrompt = "Provide a detailed analytical breakdown and actionable recommendations for: ${prompt.trim()}"
         executeGuarded {
-            val response = withTimeout(AI_TIMEOUT_MS) {
-                generalModel.generateContent(analysisPrompt)
-            }
-            response.text?.takeIf { it.isNotBlank() }
-                ?: "Model returned an empty response."
+            runWithFallback(primary = primaryMediumThinkingModel, prompt = analysisPrompt)
         }
     }
 
@@ -127,7 +217,7 @@ object GeminiRepository {
             block()
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Firebase AI generation timed out", e)
-            "Generation timed out after 60 seconds. Please try again."
+            "Generation timed out. Please try again."
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

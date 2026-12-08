@@ -3,6 +3,7 @@ package com.example.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,6 +53,14 @@ fun AdminDashboard(
     var activeTab by remember { mutableStateOf(0) } // 0: Fleet, 1: Live Map, 2: Drivers, 3: Alerts, 4: Settings
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    BackHandler(enabled = drawerState.isOpen || activeTab != 0) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else {
+            activeTab = 0
+        }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -396,11 +405,12 @@ fun AdminMapViewTab(
             Pair(it.latOffset, it.lngOffset)
         }
 
-        if (com.example.BuildConfig.DEBUG && activeBuses.isNotEmpty()) {
+        if (activeBuses.isNotEmpty()) {
             MapHero(
                 progressPct = 0f,
                 isMultipleBuses = true,
                 multipleBusOffsets = busOffsets,
+                fleetPlates = activeBuses.map { it.plate },
                 customApiKey = mapsApiKey,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -410,11 +420,7 @@ fun AdminMapViewTab(
         } else {
             SafiriCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
-                    text = if (activeBuses.isEmpty()) {
-                        "No active buses are reporting a location."
-                    } else {
-                        "Fleet locations are available, but production map display is not configured."
-                    },
+                    text = "No active buses are reporting a location.",
                     color = TextSecondaryColor,
                     fontSize = 13.sp
                 )
@@ -477,6 +483,10 @@ fun AdminMapViewTab(
             Spacer(modifier = Modifier.height(14.dp))
 
             // Fleet stats card
+            val avgSpeed = if (activeBuses.isNotEmpty()) activeBuses.map { it.speed }.average() else 0.0
+            val totalAboard = activeBuses.sumOf { it.studentCount }
+            val totalCapacity = activeBuses.sumOf { it.capacity }.coerceAtLeast(1)
+            val occupancyPct = if (activeBuses.isNotEmpty()) ((totalAboard * 100f) / totalCapacity).toInt() else 0
             SafiriCard(testTag = "fleet_stats_card") {
                 Text(
                     text = "DIAGNOSTIC TELEMETRY",
@@ -487,10 +497,10 @@ fun AdminMapViewTab(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
-                SummaryLabelRow("Total Mileage Today", "182 km")
-                SummaryLabelRow("Average Speed Across Fleet", "41.5 km/h")
-                SummaryLabelRow("GPS Carrier Quality", "Excellent (100%)")
-                SummaryLabelRow("Last Satellite Update", "Just Now")
+                SummaryLabelRow("Active Shuttles Online", "${activeBuses.size} / ${fleetBuses.size}")
+                SummaryLabelRow("Average Speed Across Fleet", "${"%.1f".format(avgSpeed)} km/h")
+                SummaryLabelRow("Fleet Occupancy", "$totalAboard / $totalCapacity seats ($occupancyPct%)")
+                SummaryLabelRow("GPS Telemetry Status", if (activeBuses.isNotEmpty()) "Synced Live" else "Awaiting Bus Dispatch")
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -506,7 +516,13 @@ fun AdminDriversTab(
     viewModel: AppViewModel,
     onOpenSidebar: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val drivers by viewModel.driversList.collectAsState()
+    var showAddDriverDialog by remember { mutableStateOf(false) }
+    var newDriverName by remember { mutableStateOf("") }
+    var newDriverPlate by remember { mutableStateOf("") }
+    var newDriverYears by remember { mutableStateOf("4") }
+    var newDriverUid by remember { mutableStateOf("") }
 
     ScrollView(
         modifier = Modifier.fillMaxSize(),
@@ -541,14 +557,39 @@ fun AdminDriversTab(
 
         // Driver Roster card
         SafiriCard(testTag = "drivers_roster_card") {
-            Text(
-                text = "Nairobi Shuttle Captains",
-                color = TextTertiaryColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Nairobi Shuttle Captains",
+                    color = TextTertiaryColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp
+                )
+                Button(
+                    onClick = { showAddDriverDialog = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(30.dp).testTag("admin_add_driver_btn"),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add Driver", modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Driver", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
             Spacer(modifier = Modifier.height(14.dp))
+
+            if (drivers.isEmpty()) {
+                Text(
+                    text = "No drivers registered yet. Tap Add Driver to assign a driver and bus plate.",
+                    color = TextSecondaryColor,
+                    fontSize = 12.sp
+                )
+            }
 
             drivers.forEach { driver ->
                 val progressColor = if (driver.performanceProgress > 0.9f) GreenAccent else AmberAccent
@@ -625,10 +666,10 @@ fun AdminDriversTab(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Weekday statistics chart (Mon-Fri)
+        // Driver on-time statistics chart
         SafiriCard(testTag = "admin_on_time_chart") {
             Text(
-                text = "FLEET AVERAGE ON-TIME CHART",
+                text = "FLEET ON-TIME PERFORMANCE",
                 color = TextTertiaryColor,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
@@ -636,23 +677,110 @@ fun AdminDriversTab(
             )
             Spacer(modifier = Modifier.height(20.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(130.dp)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                ChartBar(day = "Mon", rate = 75, highlighted = false)
-                ChartBar(day = "Tue", rate = 88, highlighted = false)
-                ChartBar(day = "Wed", rate = 92, highlighted = true)
-                ChartBar(day = "Thu", rate = 80, highlighted = false)
-                ChartBar(day = "Fri", rate = 87, highlighted = false)
+            if (drivers.isEmpty()) {
+                Text(
+                    text = "On-time driver metrics will appear once drivers are assigned.",
+                    color = TextSecondaryColor,
+                    fontSize = 12.sp
+                )
+            } else {
+                val displayed = drivers.take(5)
+                val peakRate = displayed.maxOfOrNull { it.onTimePct } ?: 100
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    displayed.forEach { d ->
+                        ChartBar(
+                            day = d.name.substringBefore(" ").take(8),
+                            rate = d.onTimePct.coerceIn(0, 100),
+                            highlighted = d.onTimePct == peakRate
+                        )
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    if (showAddDriverDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddDriverDialog = false },
+            containerColor = SurfaceColor,
+            title = {
+                Text(
+                    text = "ADD DRIVER TO ROSTER",
+                    color = TextPrimaryColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newDriverName,
+                        onValueChange = { newDriverName = it },
+                        label = { Text("Driver Full Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newDriverPlate,
+                        onValueChange = { newDriverPlate = it },
+                        label = { Text("Assigned Bus Plate (e.g. KDE 732X)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newDriverYears,
+                        onValueChange = { newDriverYears = it.filter { ch -> ch.isDigit() }.take(2) },
+                        label = { Text("Years of Experience") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newDriverUid,
+                        onValueChange = { newDriverUid = it },
+                        label = { Text("Driver Account UID (optional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addDriverToRoster(
+                            name = newDriverName,
+                            busPlate = newDriverPlate,
+                            yearsExp = newDriverYears.toIntOrNull() ?: 3,
+                            driverUid = newDriverUid
+                        ) { success, message ->
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            if (success) {
+                                newDriverName = ""
+                                newDriverPlate = ""
+                                newDriverUid = ""
+                                showAddDriverDialog = false
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent)
+                ) {
+                    Text("Save Driver", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDriverDialog = false }) {
+                    Text("Cancel", color = TextSecondaryColor)
+                }
+            }
+        )
     }
 }
 
@@ -920,12 +1048,19 @@ fun AdminSettingsTab(
     viewModel: AppViewModel,
     onOpenSidebar: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val t1 by viewModel.toggleAdminEmergency.collectAsState()
     val t2 by viewModel.toggleAdminGeofence.collectAsState()
     val t3 by viewModel.toggleAdminDailySummary.collectAsState()
     val fleetBuses by viewModel.adminFleetBuses.collectAsState()
     val adminName by viewModel.currentUserName.collectAsState()
     val adminEmail by viewModel.currentUser.collectAsState()
+    val schoolProfile by viewModel.schoolProfile.collectAsState()
+    val subStatus by viewModel.subscriptionStatus.collectAsState()
+    val subAmount by viewModel.agreedMonthlyAmount.collectAsState()
+    val subPlan by viewModel.subscriptionPlanName.collectAsState()
+    val subNextDue by viewModel.nextDueDate.collectAsState()
+
     val displayedAdminName = adminName.takeIf { it.isNotBlank() && it != "User" } ?: "Administrator"
     val adminInitials = displayedAdminName
         .split(" ")
@@ -937,6 +1072,9 @@ fun AdminSettingsTab(
     var showProfileDialog by remember { mutableStateOf(false) }
     var showBusesDialog by remember { mutableStateOf(false) }
     var showSubscriptionDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
 
     ScrollView(
         modifier = Modifier.fillMaxSize(),
@@ -982,21 +1120,21 @@ fun AdminSettingsTab(
             SettingsRow(
                 icon = Icons.Filled.Business,
                 label = "School profile",
-                subLabel = "School profile details are not configured",
+                subLabel = schoolProfile.schoolName.ifBlank { "Configure school name, campus & contact email" },
                 onClick = { showProfileDialog = true }
             )
             HorizontalDivider(color = BorderColor)
             SettingsRow(
                 icon = Icons.Filled.DirectionsBus,
                 label = "Manage buses",
-                subLabel = "Configure fleet plates, capacities",
+                subLabel = "Configure fleet plates & capacities (${fleetBuses.size} buses)",
                 onClick = { showBusesDialog = true }
             )
             HorizontalDivider(color = BorderColor)
             SettingsRow(
                 icon = Icons.Filled.Payment,
                 label = "Subscription details",
-                subLabel = "Manage billing, paybill & invoices",
+                subLabel = "$subAmount • ${subStatus.name}",
                 onClick = { showSubscriptionDialog = true }
             )
         }
@@ -1025,14 +1163,68 @@ fun AdminSettingsTab(
             }
             Spacer(modifier = Modifier.height(12.dp))
 
-            ToggleRow(label = "Emergency Broadcast", subLabel = "Instant notification when driver pushes SOS", checked = t1, onCheckedChange = { viewModel.toggleAdminEmergency.value = it })
+            ToggleRow(
+                label = "Emergency Broadcast",
+                subLabel = "Instant notification when driver pushes SOS",
+                checked = t1,
+                onCheckedChange = { viewModel.updateAdminNotificationToggles(emergency = it) }
+            )
             HorizontalDivider(color = BorderColor)
-            ToggleRow(label = "Geofence breach", subLabel = "Ping if a bus shifts 500m off-route", checked = t2, onCheckedChange = { viewModel.toggleAdminGeofence.value = it })
+            ToggleRow(
+                label = "Geofence breach",
+                subLabel = "Ping if a bus shifts 500m off-route",
+                checked = t2,
+                onCheckedChange = { viewModel.updateAdminNotificationToggles(geofence = it) }
+            )
             HorizontalDivider(color = BorderColor)
-            ToggleRow(label = "Daily Summary Report", subLabel = "Receive on-time records every 6 PM", checked = t3, onCheckedChange = { viewModel.toggleAdminDailySummary.value = it })
+            ToggleRow(
+                label = "Daily Summary Report",
+                subLabel = "Receive on-time records every 6 PM",
+                checked = t3,
+                onCheckedChange = { viewModel.updateAdminNotificationToggles(dailySummary = it) }
+            )
         }
 
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SafiriCard(testTag = "admin_privacy_account_card") {
+            Text(
+                text = "PRIVACY & ACCOUNT",
+                color = TextTertiaryColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showPrivacyDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_privacy_info_button"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Filled.PrivacyTip, contentDescription = "Privacy & Data Safety", tint = PurpleAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Privacy & Data Safety", color = TextPrimaryColor, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { showDeleteAccountDialog = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAccent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_delete_account_button"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = "Delete Account", tint = RedAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Delete Account", color = RedAccent, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
 
         Button(
             onClick = { viewModel.signOut() },
@@ -1051,9 +1243,11 @@ fun AdminSettingsTab(
 
     // 1. School Profile Edit Dialog
     if (showProfileDialog) {
-        var schoolName by remember { mutableStateOf("") }
-        var location by remember { mutableStateOf("") }
-        var contactEmail by remember { mutableStateOf(adminEmail.orEmpty()) }
+        var schoolName by remember(schoolProfile) { mutableStateOf(schoolProfile.schoolName) }
+        var location by remember(schoolProfile) { mutableStateOf(schoolProfile.location) }
+        var contactEmail by remember(schoolProfile, adminEmail) {
+            mutableStateOf(schoolProfile.contactEmail.ifBlank { adminEmail.orEmpty() })
+        }
 
         AlertDialog(
             onDismissRequest = { showProfileDialog = false },
@@ -1117,7 +1311,11 @@ fun AdminSettingsTab(
             },
             confirmButton = {
                 Button(
-                    onClick = { showProfileDialog = false },
+                    onClick = {
+                        viewModel.updateSchoolProfile(schoolName, location, contactEmail)
+                        Toast.makeText(context, "School profile saved", Toast.LENGTH_SHORT).show()
+                        showProfileDialog = false
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent)
                 ) {
                     Text("Save Changes", color = BackgroundColor, fontWeight = FontWeight.Bold)
@@ -1133,6 +1331,9 @@ fun AdminSettingsTab(
 
     // 2. Manage Buses Dialog
     if (showBusesDialog) {
+        var newBusPlate by remember { mutableStateOf("") }
+        var newBusDriver by remember { mutableStateOf("") }
+        var newBusCapacity by remember { mutableStateOf("22") }
         AlertDialog(
             onDismissRequest = { showBusesDialog = false },
             containerColor = SurfaceColor,
@@ -1146,13 +1347,13 @@ fun AdminSettingsTab(
             },
             text = {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 ) {
                     Text("Current fleet status:", color = TextSecondaryColor, fontSize = 12.sp)
 
                     if (fleetBuses.isEmpty()) {
-                        Text("No live fleet buses are available.", color = TextTertiaryColor, fontSize = 12.sp)
+                        Text("No live fleet buses are configured yet.", color = TextTertiaryColor, fontSize = 12.sp)
                     }
 
                     fleetBuses.forEach { bus ->
@@ -1167,19 +1368,71 @@ fun AdminSettingsTab(
                         ) {
                             Column {
                                 Text(bus.plate, color = TextPrimaryColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text("Driver: ${bus.driverName.ifBlank { "Unassigned" }}", color = TextSecondaryColor, fontSize = 11.sp)
+                                Text(
+                                    text = "Driver: ${bus.driverName.ifBlank { "Unassigned" }} • ${bus.capacity} seats",
+                                    color = TextSecondaryColor,
+                                    fontSize = 11.sp
+                                )
                             }
                             SafiriTag(text = bus.status, color = bus.statusColor)
                         }
                     }
+
+                    HorizontalDivider(color = BorderColor)
+                    Text("Add / Update Shuttle", color = TextPrimaryColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = newBusPlate,
+                        onValueChange = { newBusPlate = it },
+                        label = { Text("Bus Plate (e.g. KDE 732X)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newBusDriver,
+                        onValueChange = { newBusDriver = it },
+                        label = { Text("Driver Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newBusCapacity,
+                        onValueChange = { newBusCapacity = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text("Seat Capacity") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
                 }
             },
             confirmButton = {
                 Button(
-                    onClick = { showBusesDialog = false },
+                    onClick = {
+                        if (newBusPlate.isNotBlank()) {
+                            viewModel.upsertFleetBus(
+                                plate = newBusPlate,
+                                driverName = newBusDriver,
+                                capacity = newBusCapacity.toIntOrNull() ?: 22,
+                                status = if (newBusDriver.isBlank()) "No Driver" else "Active"
+                            ) { _, message ->
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
+                            newBusPlate = ""
+                            newBusDriver = ""
+                        } else {
+                            showBusesDialog = false
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent)
                 ) {
-                    Text("Close", color = BackgroundColor, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (newBusPlate.isNotBlank()) "Save Bus" else "Close",
+                        color = BackgroundColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBusesDialog = false }) {
+                    Text("Cancel", color = TextSecondaryColor)
                 }
             }
         )
@@ -1214,22 +1467,22 @@ fun AdminSettingsTab(
                         Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = PurpleAccent, modifier = Modifier.size(24.dp))
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("Active Subscription", color = TextPrimaryColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Plan: Safiri Enterprise Tier", color = PurpleAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Status: ${subStatus.name.replace('_', ' ')}", color = TextPrimaryColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Plan: $subPlan", color = PurpleAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
-                    Text("Billing Period", color = TextTertiaryColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("Monthly renewal of $250.00 USD on the 11th of every month.", color = TextPrimaryColor, fontSize = 13.sp)
+                    Text("Billing Schedule", color = TextTertiaryColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("Agreed monthly rate: $subAmount. Next renewal date: $subNextDue.", color = TextPrimaryColor, fontSize = 13.sp)
 
                     HorizontalDivider(color = BorderColor)
 
                     Text("Features Included:", color = TextTertiaryColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     val features = listOf(
                         "Up to 25 Active Shuttles",
-                        "Real-time SMS notification fail-safe",
+                        "Real-time push & SOS alert dispatch",
                         "Full Admin Telemetry suite",
-                        "Dedicated 24/7 Account Manager"
+                        "M-Pesa Paybill & Stripe invoicing"
                     )
                     features.forEach { feat ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1246,6 +1499,99 @@ fun AdminSettingsTab(
                     colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent)
                 ) {
                     Text("Done", color = BackgroundColor, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            containerColor = SurfaceColor,
+            title = {
+                Text(
+                    text = "PRIVACY & DATA SAFETY",
+                    color = TextPrimaryColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "• School Governance Data: Fleet buses, driver rosters, alerts, and student transit statuses are scoped to authorized school portal users via Firebase App Check and Firestore security rules.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "• Telemetry & Billing: Live driver coordinates update during active routes. Subscription payments are verified server-side via Firebase Cloud Functions.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Text(
+                        text = "• Account Deletion: Removing your administrator login deletes your personal profile, push tokens, and local preferences while preserving school-wide transit records.",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showPrivacyDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent)
+                ) {
+                    Text("Close", color = BackgroundColor, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
+            containerColor = SurfaceColor,
+            modifier = Modifier.testTag("admin_delete_account_confirm_dialog"),
+            title = {
+                Text(
+                    text = "DELETE ACCOUNT?",
+                    color = RedAccent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently removes your administrator Firebase Auth login, user profile document, notification tokens, and saved local preferences.",
+                    color = TextSecondaryColor,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDeletingAccount,
+                    onClick = {
+                        isDeletingAccount = true
+                        viewModel.deleteCurrentAccount { success, msg ->
+                            isDeletingAccount = false
+                            if (success) showDeleteAccountDialog = false
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RedAccent)
+                ) {
+                    Text(if (isDeletingAccount) "Deleting..." else "Delete Permanently", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingAccount,
+                    onClick = { showDeleteAccountDialog = false }
+                ) {
+                    Text("Cancel", color = TextSecondaryColor)
                 }
             }
         )
@@ -1294,7 +1640,7 @@ fun AdminSidebarContent(
     val fleetBuses by viewModel.adminFleetBuses.collectAsState()
     
     // Filter active buses (non-inactive, i.e., those assigned to a driver)
-    val activeBuses = fleetBuses.filter { it.plate != "KDE 991Z" }
+    val activeBuses = fleetBuses.filter { it.status != "No Driver" && it.plate != "KDE 991Z" }
     
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseAlpha by infiniteTransition.animateFloat(
@@ -1660,9 +2006,13 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
 
     var newStudentName by remember { mutableStateOf("") }
     var newParentName by remember { mutableStateOf("") }
+    var newParentEmail by remember { mutableStateOf("") }
     var newParentPhone by remember { mutableStateOf("") }
     var newBusPlate by remember {
         mutableStateOf(if (com.example.BuildConfig.DEBUG) "KDE 732X" else "")
+    }
+    var newDriverName by remember {
+        mutableStateOf(if (com.example.BuildConfig.DEBUG) "Erick Mwangi" else "")
     }
     var newStop by remember {
         mutableStateOf(if (com.example.BuildConfig.DEBUG) "Kilimani Bus Bay" else "")
@@ -1987,7 +2337,7 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
             onDismissRequest = { showAddStudentDialog = false },
             title = { Text("Register New Student", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimaryColor) },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
                         value = newStudentName,
                         onValueChange = { newStudentName = it },
@@ -2005,6 +2355,14 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
+                        value = newParentEmail,
+                        onValueChange = { newParentEmail = it },
+                        label = { Text("Parent Email") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
                         value = newParentPhone,
                         onValueChange = { newParentPhone = it },
                         label = { Text("Parent Phone (+254)") },
@@ -2016,6 +2374,14 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                         value = newBusPlate,
                         onValueChange = { newBusPlate = it },
                         label = { Text("Assigned Bus Plate") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newDriverName,
+                        onValueChange = { newDriverName = it },
+                        label = { Text("Assigned Driver Name") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -2045,12 +2411,14 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                                     ""
                                 },
                                 busPlate = newBusPlate,
-                                driverName = if (com.example.BuildConfig.DEBUG) "Erick Mwangi" else "",
-                                pickupStop = newStop
+                                driverName = newDriverName,
+                                pickupStop = newStop,
+                                parentEmail = newParentEmail
                             )
                             showAddStudentDialog = false
                             newStudentName = ""
                             newParentName = ""
+                            newParentEmail = ""
                             newParentPhone = ""
                         }
                     },

@@ -1,5 +1,6 @@
 package com.example.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,6 +40,14 @@ fun ParentSignupScreen(
     modifier: Modifier = Modifier
 ) {
     var step by remember { mutableIntStateOf(1) }
+
+    BackHandler {
+        if (step > 1) {
+            step--
+        } else {
+            onBackToLogin()
+        }
+    }
 
     // Form states
     var fullName by remember { mutableStateOf("") }

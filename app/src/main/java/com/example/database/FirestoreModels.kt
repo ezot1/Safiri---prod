@@ -191,6 +191,32 @@ data class FirestoreCommunityIncident(
 }
 
 @IgnoreExtraProperties
+data class FirestoreDriverRecord(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val name: String = "",
+    val busPlate: String = "",
+    val yearsExperience: Long = 0L,
+    val onTimePct: Long = 95L,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(): Map<String, Any> {
+        return mapOf(
+            "uid" to uid,
+            "name" to name,
+            "busPlate" to busPlate,
+            "yearsExperience" to yearsExperience,
+            "onTimePct" to onTimePct,
+            "active" to active,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+
+@IgnoreExtraProperties
 data class FirestoreFleetBus(
     @DocumentId val id: String = "",
     val plate: String = "",
@@ -204,4 +230,20 @@ data class FirestoreFleetBus(
     val lat: Double = -1.2921,
     val lng: Double = 36.8219,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun toCreateMap(): Map<String, Any> {
+        return mapOf(
+            "plate" to plate,
+            "driverUid" to driverUid,
+            "driverName" to driverName,
+            "studentCount" to studentCount,
+            "occupancyCount" to occupancyCount,
+            "capacity" to capacity,
+            "status" to status,
+            "speed" to speed,
+            "lat" to lat,
+            "lng" to lng,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}

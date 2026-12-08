@@ -750,6 +750,16 @@ fun LiveJourneyShareCard(
 ) {
     val context = LocalContext.current
     val shareToastMessage by viewModel.shareToastMessage.collectAsState()
+    val currentChild by viewModel.currentChild.collectAsState()
+    val assignedPlate = currentChild?.assignedBusPlate?.takeIf { it.isNotBlank() }
+    val driverDisplayName = currentChild?.assignedDriverName?.takeIf { it.isNotBlank() }
+        ?.let { "Captain $it" }
+        ?: "Assigned Shuttle Driver"
+    val driverSubline = if (assignedPlate != null) {
+        "Bus $assignedPlate • Verified School Driver"
+    } else {
+        "Awaiting shuttle dispatch"
+    }
 
     SafiriCard(
         testTag = "live_journey_share_card",
@@ -791,7 +801,7 @@ fun LiveJourneyShareCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 Box(
                     modifier = Modifier
                         .size(40.dp)
@@ -801,7 +811,7 @@ fun LiveJourneyShareCard(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Person,
-                        contentDescription = "Captain Erick",
+                        contentDescription = driverDisplayName,
                         tint = AccentBlue,
                         modifier = Modifier.size(24.dp)
                     )
@@ -809,21 +819,21 @@ fun LiveJourneyShareCard(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "Captain Erick Mwangi",
+                        text = driverDisplayName,
                         color = TextPrimaryColor,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = "Rating",
-                            tint = AmberAccent,
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = "Verified",
+                            tint = GreenAccent,
                             modifier = Modifier.size(12.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = "4.92 • 1,240 trips • Verified Driver",
+                            text = driverSubline,
                             color = TextSecondaryColor,
                             fontSize = 10.sp
                         )
@@ -831,15 +841,19 @@ fun LiveJourneyShareCard(
                 }
             }
 
-            // Contact Icon
+            // Share quick action icon
             IconButton(
-                onClick = { 
-                    try {
-                        val intent = Intent(Intent.ACTION_DIAL).apply {
-                            data = Uri.parse("tel:0712345678")
+                onClick = {
+                    if (com.example.BuildConfig.DEBUG) {
+                        try {
+                            val intent = Intent(Intent.ACTION_DIAL).apply {
+                                data = Uri.parse("tel:0712345678")
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            viewModel.shareLiveTripLink()
                         }
-                        context.startActivity(intent)
-                    } catch (e: Exception) {
+                    } else {
                         viewModel.shareLiveTripLink()
                     }
                 },
@@ -851,7 +865,7 @@ fun LiveJourneyShareCard(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Phone,
-                    contentDescription = "Call Captain",
+                    contentDescription = "Driver Dispatch Info",
                     tint = BackgroundColor,
                     modifier = Modifier.size(18.dp)
                 )
@@ -864,6 +878,17 @@ fun LiveJourneyShareCard(
         Button(
             onClick = {
                 viewModel.shareLiveTripLink()
+                if (assignedPlate != null) {
+                    val payload = viewModel.shareLiveTripPayload()
+                    runCatching {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Safiri Live Shuttle Tracking")
+                            putExtra(Intent.EXTRA_TEXT, payload)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share Live Trip"))
+                    }
+                }
             },
             colors = ButtonDefaults.buttonColors(containerColor = GreenAccent),
             modifier = Modifier

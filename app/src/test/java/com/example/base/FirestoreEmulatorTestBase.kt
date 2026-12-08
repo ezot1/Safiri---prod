@@ -11,11 +11,18 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -35,6 +42,11 @@ abstract class FirestoreEmulatorTestBase {
 
     @Before
     open fun setUpFirebase() {
+        assumeTrue(
+            "Firebase Auth/Firestore Emulators not running on $EMULATOR_HOST:$FIRESTORE_PORT/$AUTH_PORT",
+            isPortOpen(EMULATOR_HOST, FIRESTORE_PORT) && isPortOpen(EMULATOR_HOST, AUTH_PORT)
+        )
+
         val context = ApplicationProvider.getApplicationContext<Context>()
         val resId = context.resources.getIdentifier("firestore_database_id", "string", context.packageName)
         databaseId = if (resId != 0) {
@@ -67,11 +79,99 @@ abstract class FirestoreEmulatorTestBase {
 
         firestore = FirebaseFirestore.getInstance(app, databaseId)
         auth = FirebaseAuth.getInstance(app)
+        seedOperationalSubscription()
     }
 
     @After
     open fun tearDownFirebase() {
-        auth.signOut()
+        if (::auth.isInitialized) {
+            auth.signOut()
+        }
+    }
+
+    private fun isPortOpen(host: String, port: Int): Boolean = try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), 250)
+            true
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    protected fun seedOperationalSubscription() {
+        val periodEnd = Instant.now().plusSeconds(30L * 24L * 3600L).toString()
+        val nowIso = Instant.now().minusSeconds(5L).toString()
+        val endpoint =
+            "http://$EMULATOR_HOST:$FIRESTORE_PORT/v1/projects/$PROJECT_ID/databases/$databaseId/documents/subscriptions/main"
+        val payload = """
+            {
+              "fields": {
+                "status": { "stringValue": "ACTIVE" },
+                "planName": { "stringValue": "Safiri Fleet Enterprise Tier" },
+                "monthlyAmountKsh": { "integerValue": "15000" },
+                "currentPeriodEnd": { "timestampValue": "$periodEnd" },
+                "updatedAt": { "timestampValue": "$nowIso" }
+              }
+            }
+        """.trimIndent()
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PATCH"
+            setRequestProperty("Authorization", "Bearer owner")
+            setRequestProperty("Content-Type", "application/json")
+            connectTimeout = 2000
+            readTimeout = 2000
+            doOutput = true
+        }
+        try {
+            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload) }
+            connection.responseCode
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    protected fun seedStudentWithAssignedBus(
+        studentId: String,
+        parentUid: String,
+        busPlate: String,
+        driverName: String
+    ) {
+        val nowIso = Instant.now().minusSeconds(5L).toString()
+        val endpoint =
+            "http://$EMULATOR_HOST:$FIRESTORE_PORT/v1/projects/$PROJECT_ID/databases/$databaseId/documents/students/$studentId"
+        val payload = """
+            {
+              "fields": {
+                "parentUid": { "stringValue": "$parentUid" },
+                "name": { "stringValue": "Assigned Student" },
+                "initials": { "stringValue": "AS" },
+                "parentName": { "stringValue": "Alice Kamau" },
+                "parentEmail": { "stringValue": "alice.safiri@test.com" },
+                "parentPhone": { "stringValue": "0712345678" },
+                "assignedBusPlate": { "stringValue": "$busPlate" },
+                "assignedDriverName": { "stringValue": "$driverName" },
+                "pickupStop": { "stringValue": "Kilimani Stop" },
+                "dropoffStop": { "stringValue": "St. Mary's Academy" },
+                "status": { "stringValue": "NOT_BOARDED" },
+                "createdAt": { "timestampValue": "$nowIso" },
+                "updatedAt": { "timestampValue": "$nowIso" }
+              }
+            }
+        """.trimIndent()
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PATCH"
+            setRequestProperty("Authorization", "Bearer owner")
+            setRequestProperty("Content-Type", "application/json")
+            connectTimeout = 2000
+            readTimeout = 2000
+            doOutput = true
+        }
+        try {
+            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload) }
+            connection.responseCode
+        } finally {
+            connection.disconnect()
+        }
     }
 
     protected suspend fun <T> Task<T>.awaitEmulator(): T = suspendCancellableCoroutine { cont ->

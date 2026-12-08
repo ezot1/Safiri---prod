@@ -58,7 +58,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       val releaseKeystoreFile = file(releaseKeystorePath)
@@ -109,7 +110,7 @@ dependencies {
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
-  // implementation(libs.androidx.datastore.preferences)
+  implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -117,7 +118,7 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   // implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
+  // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.messaging)
@@ -130,15 +131,15 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  releaseImplementation(libs.firebase.appcheck.recaptcha)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
-  implementation(libs.okhttp)
+  // implementation(libs.logging.interceptor)
+  // implementation(libs.moshi.kotlin)
+  // implementation(libs.okhttp)
   implementation(libs.play.services.location)
-  implementation(libs.retrofit)
+  // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
@@ -156,7 +157,7 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
+  // "ksp"(libs.moshi.kotlin.codegen)
 }
 
 tasks.withType<Test> {
@@ -164,5 +165,44 @@ tasks.withType<Test> {
   timeout.set(Duration.ofMinutes(2))
   testLogging {
     events("passed", "failed", "skipped")
+  }
+}
+
+gradle.taskGraph.whenReady {
+  val runningReleasePackaging = allTasks.any { task ->
+    task.project == project && (
+      task.name.equals("packageRelease", ignoreCase = true) ||
+      task.name.equals("signReleaseBundle", ignoreCase = true) ||
+      task.name.equals("bundleRelease", ignoreCase = true) ||
+      task.name.equals("assembleRelease", ignoreCase = true)
+    )
+  }
+  if (runningReleasePackaging) {
+    val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+    val releaseKeystoreFile = file(releaseKeystorePath)
+    val storePassword = System.getenv("STORE_PASSWORD").orEmpty()
+    val keyAlias = System.getenv("KEY_ALIAS").orEmpty()
+    val keyPassword = System.getenv("KEY_PASSWORD").orEmpty()
+    val hasReleaseSigning = releaseKeystoreFile.exists() && storePassword.isNotEmpty()
+    val isStrictReleaseSigning = project.hasProperty("requireReleaseSigning") ||
+        System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
+
+    if (!hasReleaseSigning) {
+      if (isStrictReleaseSigning) {
+        throw GradleException(
+          "Release upload keystore secrets are missing (KEYSTORE_PATH/my-upload-key.jks and STORE_PASSWORD required). " +
+          "Aborting strict release build."
+        )
+      } else {
+        logger.warn(
+          "WARNING: Release keystore not configured ($releaseKeystorePath); " +
+          "using local debugConfig fallback. Do not upload fallback-signed artifacts to Play Store."
+        )
+      }
+    } else if (isStrictReleaseSigning && (keyAlias.isEmpty() || keyPassword.isEmpty())) {
+      throw GradleException(
+        "Release signing requires KEY_ALIAS and KEY_PASSWORD when strict CI release signing is enabled."
+      )
+    }
   }
 }
