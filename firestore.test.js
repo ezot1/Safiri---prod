@@ -703,3 +703,89 @@ test("Messages, alerts, incidents & fleet buses enforce RBAC and bounded queries
     })
   );
 });
+
+test("Notification channel preference and admin-only transport fee eligibility rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(PARENT_ALICE, {
+    email: "alice@safiri.co.ke",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_CHIEF).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(PARENT_ALICE).set({
+      userId: PARENT_ALICE,
+      email: "alice@safiri.co.ke",
+      displayName: "Alice Kamau",
+      role: "PARENT",
+      phone: "0712345678",
+      notificationChannel: "WHATSAPP",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(PARENT_ALICE).update({
+      notificationChannel: "ALL",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(PARENT_ALICE).update({
+      notificationChannel: "TELEGRAM",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Parent cannot self-assign PAID transport fee status on student create
+  await assertFails(
+    aliceDb.collection("students").doc("st_fee_spoof").set({
+      parentUid: PARENT_ALICE,
+      name: "Brian Kamau",
+      initials: "BK",
+      parentName: "Alice Kamau",
+      parentEmail: "alice@safiri.co.ke",
+      parentPhone: "0712345678",
+      assignedBusPlate: "",
+      assignedDriverName: "",
+      pickupStop: "Kilimani Stop",
+      dropoffStop: "St. Mary's Academy",
+      status: "NOT_BOARDED",
+      transportFeeStatus: "PAID",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Parent can create with PENDING (or omit), and only Admin can mark PAID/SUSPENDED
+  await assertSucceeds(
+    aliceDb.collection("students").doc("st_fee_valid").set({
+      parentUid: PARENT_ALICE,
+      name: "Brian Kamau",
+      initials: "BK",
+      parentName: "Alice Kamau",
+      parentEmail: "alice@safiri.co.ke",
+      parentPhone: "0712345678",
+      assignedBusPlate: "",
+      assignedDriverName: "",
+      pickupStop: "Kilimani Stop",
+      dropoffStop: "St. Mary's Academy",
+      status: "NOT_BOARDED",
+      transportFeeStatus: "PENDING",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("students").doc("st_fee_valid").update({
+      transportFeeStatus: "PAID",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("students").doc("st_fee_valid").update({
+      transportFeeStatus: "PAID",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+

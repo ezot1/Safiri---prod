@@ -40,6 +40,7 @@ import com.example.models.AlertSeverity
 import com.example.models.InterportalMessage
 import com.example.models.JourneyEvent
 import com.example.models.JourneyEventType
+import com.example.models.NotificationDeliveryChannel
 import com.example.models.Student
 import com.example.models.StudentStatus
 import com.example.notifications.SafiriNotificationManager
@@ -842,6 +843,55 @@ fun ParentMeTab(viewModel: AppViewModel) {
                 checked = t4,
                 onCheckedChange = { viewModel.updateParentNotificationToggles(tripCompleted = it) }
             )
+            HorizontalDivider(color = BorderColor)
+            Spacer(modifier = Modifier.height(12.dp))
+            val selectedChannel by viewModel.notificationDeliveryChannel.collectAsState()
+            Text(
+                text = "ALERT DELIVERY CHANNEL",
+                color = TextTertiaryColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Choose how boarding and delay alerts reach you even on weak mobile data.",
+                color = TextSecondaryColor,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                NotificationDeliveryChannel.entries.forEach { channel ->
+                    val isSelected = selectedChannel == channel
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            viewModel.updateNotificationDeliveryChannel(channel) { _, message ->
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = channel.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentBlue.copy(alpha = 0.2f),
+                            selectedLabelColor = AccentBlue
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("parent_channel_${channel.name.lowercase()}")
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))

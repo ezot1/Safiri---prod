@@ -39,6 +39,7 @@ import com.example.location.DriverLocationTracker
 import com.example.location.DriverLocationForegroundService
 import com.example.models.*
 import com.example.notifications.SafiriNotificationManager
+import com.example.reporting.AdminReportingAndReach
 import com.example.security.AppRateLimiter
 import com.example.security.GoogleAuthHelper
 import com.example.security.SharedPreferencesRateLimitStore
@@ -336,6 +337,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val toggleDelayWarning = MutableStateFlow(true)
     val toggleTripCompleted = MutableStateFlow(false)
 
+    private val _notificationDeliveryChannel = MutableStateFlow(NotificationDeliveryChannel.PUSH)
+    val notificationDeliveryChannel: StateFlow<NotificationDeliveryChannel> =
+        _notificationDeliveryChannel.asStateFlow()
+
     // Admin Settings Notifications
     val toggleAdminEmergency = MutableStateFlow(true)
     val toggleAdminGeofence = MutableStateFlow(false)
@@ -395,6 +400,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching {
                 preferencesStore.saveParentToggles(tenMin, childBoarded, delayWarning, tripCompleted)
+            }
+        }
+    }
+
+    fun updateNotificationDeliveryChannel(
+        channel: NotificationDeliveryChannel,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        _notificationDeliveryChannel.value = channel
+        val fbUid = firebaseAuth?.currentUser?.uid
+        val repo = firestoreRepository
+        viewModelScope.launch {
+            runCatching { preferencesStore.saveNotificationChannel(channel) }
+            if (fbUid != null && repo != null) {
+                repo.updateUserNotificationChannel(fbUid, channel.name).fold(
+                    onSuccess = {
+                        onComplete(true, "Alert channel updated to ${channel.label}.")
+                    },
+                    onFailure = { error ->
+                        onComplete(
+                            false,
+                            error.localizedMessage ?: "Saved locally; could not sync channel."
+                        )
+                    }
+                )
+            } else {
+                onComplete(true, "Alert channel set to ${channel.label}.")
             }
         }
     }
@@ -500,6 +532,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 toggleAdminGeofence.value = snap.adminGeofence
                 toggleAdminDailySummary.value = snap.adminDailySummary
                 _schoolProfile.value = snap.schoolProfile
+                _notificationDeliveryChannel.value = snap.notificationChannel
             }
             .catch { error ->
                 if (error is CancellationException) throw error
@@ -1455,6 +1488,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _currentRole.value = firebaseRole
                 _currentUserName.value = displayName
                 _currentUserPhone.value = profile.phone.orEmpty()
+                profile.notificationChannel?.let { raw ->
+                    runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
+                        _notificationDeliveryChannel.value = ch
+                    }
+                }
                 startFirestoreRealtimeSync(firebaseUser.uid, firebaseRole)
                 recordSignInAttempt(trimmedEmail, success = true)
                 onComplete(true, "Signed in successfully!")
@@ -1529,6 +1567,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _currentRole.value = registeredRole
                 _currentUserName.value = resolvedName
                 _currentUserPhone.value = remoteProfile?.phone.orEmpty()
+                remoteProfile?.notificationChannel?.let { raw ->
+                    runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
+                        _notificationDeliveryChannel.value = ch
+                    }
+                }
                 startFirestoreRealtimeSync(firebaseUser.uid, registeredRole)
                 recordSignInAttempt(email, success = true)
                 onComplete(true, "Signed in with Google!")
@@ -2449,7 +2492,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             status = existing?.status ?: StudentStatus.NOT_BOARDED,
             boardedTime = existing?.boardedTime,
             absentReason = existing?.absentReason,
-            parentNote = existing?.parentNote
+            parentNote = existing?.parentNote,
+            transportFeeStatus = existing?.transportFeeStatus ?: TransportFeeStatus.PENDING
         )
 
         _students.value = if (existing != null) {
@@ -2586,6 +2630,65 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+    }
+
+    fun updateStudentTransportFee(
+        studentId: String,
+        feeStatus: TransportFeeStatus,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        if (_currentRole.value != UserRole.ADMIN) {
+            onComplete(false, "Only a school administrator can update transport fee eligibility.")
+            return
+        }
+
+        val repo = firestoreRepository
+        if (repo == null) {
+            if (BuildConfig.DEBUG) {
+                _students.value = _students.value.map { st ->
+                    if (st.id == studentId) st.copy(transportFeeStatus = feeStatus) else st
+                }
+                onComplete(true, "Transport fee eligibility updated to ${feeStatus.label}.")
+            } else {
+                onComplete(false, "Fee status service unavailable. Please try again later.")
+            }
+            return
+        }
+
+        if (firebaseAuth?.currentUser == null) {
+            onComplete(false, "Sign in again before updating transport fee eligibility.")
+            return
+        }
+
+        viewModelScope.launch {
+            repo.updateStudentTransportFeeByAdmin(studentId, feeStatus.name).fold(
+                onSuccess = {
+                    _students.value = _students.value.map { st ->
+                        if (st.id == studentId) st.copy(transportFeeStatus = feeStatus) else st
+                    }
+                    onComplete(true, "Transport fee eligibility updated to ${feeStatus.label}.")
+                },
+                onFailure = { error ->
+                    onComplete(
+                        false,
+                        "Could not update fee eligibility: ${error.localizedMessage ?: "Please try again."}"
+                    )
+                }
+            )
+        }
+    }
+
+    fun buildMonthlyTransitReportCsv(): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        val generatedAt = formatter.format(Date())
+        return AdminReportingAndReach.generateAdminTransitCsvReport(
+            schoolName = _schoolProfile.value.schoolName,
+            students = _students.value,
+            drivers = _driversList.value,
+            fleetBuses = _adminFleetBuses.value,
+            alerts = _activeAlerts.value,
+            generatedAtLabel = generatedAt
+        )
     }
 
     fun linkStudentToParent(
@@ -3096,7 +3199,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         absentReason = fs.absentReason,
                         parentNote = fs.parentNote,
                         classGrade = fs.classGrade.orEmpty(),
-                        schoolName = fs.schoolName.orEmpty()
+                        schoolName = fs.schoolName.orEmpty(),
+                        transportFeeStatus = fs.transportFeeStatus?.let { raw ->
+                            runCatching { TransportFeeStatus.valueOf(raw) }.getOrNull()
+                        } ?: TransportFeeStatus.PENDING
                     )
                 }
                 val remoteIds = mappedRemote.map { it.id }.toSet()
@@ -3477,6 +3583,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     _currentRole.value = userRole
                                     _currentUserName.value = remoteProfile?.displayName ?: localUser?.name ?: "User"
                                     _currentUserPhone.value = remoteProfile?.phone.orEmpty()
+                                    remoteProfile?.notificationChannel?.let { raw ->
+                                        runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
+                                            _notificationDeliveryChannel.value = ch
+                                        }
+                                    }
                                 }
                                 startFirestoreRealtimeSync(fbUser.uid, userRole)
                             }
@@ -3606,7 +3717,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         schoolName = schoolName,
         boardedTime = boardedTime,
         absentReason = absentReason,
-        parentNote = parentNote
+        parentNote = parentNote,
+        transportFeeStatus = transportFeeStatus.name
     )
 
     fun persistStudentToFirestore(student: Student) {

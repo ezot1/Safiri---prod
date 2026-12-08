@@ -14,7 +14,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.database.AppDatabase
 import com.example.database.SafiriPreferencesStore
 import com.example.database.UserEntity
+import com.example.models.NotificationDeliveryChannel
 import com.example.models.UserRole
+import com.example.screens.AdminFleetTab
 import com.example.screens.DriverRouteTab
 import com.example.screens.ParentMeTab
 import com.example.ui.theme.AppThemeMode
@@ -60,8 +62,11 @@ class PlayComplianceAndAccountTest {
         val requested = pkgInfo.requestedPermissions?.toSet().orEmpty()
 
         assertFalse(requested.contains("android.permission.READ_EXTERNAL_STORAGE"))
+        assertFalse(requested.contains("android.permission.WRITE_EXTERNAL_STORAGE"))
         assertFalse(requested.contains("android.permission.READ_MEDIA_IMAGES"))
         assertFalse(requested.contains("android.permission.READ_MEDIA_VIDEO"))
+        assertFalse(requested.contains(Manifest.permission.SEND_SMS))
+        assertFalse(requested.contains(Manifest.permission.READ_SMS))
         assertFalse(requested.contains(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
         assertFalse(requested.contains("android.permission.QUERY_ALL_PACKAGES"))
         assertTrue(requested.contains(Manifest.permission.ACCESS_FINE_LOCATION))
@@ -196,5 +201,45 @@ class PlayComplianceAndAccountTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("parent_delete_account_confirm_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun parentMeTab_deliveryChannelChips_updateViewModelChannel() {
+        val app = ApplicationProvider.getApplicationContext<Context>() as Application
+        val viewModel = AppViewModel(app)
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                ParentMeTab(viewModel = viewModel)
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("parent_channel_whatsapp")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(NotificationDeliveryChannel.WHATSAPP, viewModel.notificationDeliveryChannel.value)
+    }
+
+    @Test
+    fun adminFleetTab_showsCsvExportAndFeeFilterControls() {
+        val app = ApplicationProvider.getApplicationContext<Context>() as Application
+        val viewModel = AppViewModel(app)
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                AdminFleetTab(viewModel = viewModel)
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("admin_export_csv_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_fee_filter_paid")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

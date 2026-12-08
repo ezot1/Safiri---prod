@@ -1,9 +1,19 @@
 const { getApp, initializeApp, getApps } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const {
+  onDocumentCreated,
+  onDocumentUpdated,
+} = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
 const { createActiveAlertMessage } = require("./alert-message");
+const {
+  dispatchParentChannelBridge,
+  formatTransitBridgeMessage,
+  normalizeChannel,
+  shouldDeliverViaSms,
+  shouldDeliverViaWhatsapp,
+} = require("./notification-bridge");
 const {
   mpesaPaymentCallback,
   refreshSubscriptionPayment,
@@ -48,7 +58,6 @@ exports.notifyOnActiveAlert = onDocumentCreated(
       logger.info("No registered devices for active bus alert", {
         alertId: event.params.alertId,
       });
-      return;
     }
 
     const failedTokenReferences = [];
@@ -76,7 +85,6 @@ exports.notifyOnActiveAlert = onDocumentCreated(
           });
         }
       });
-
     }
 
     for (
@@ -91,6 +99,39 @@ exports.notifyOnActiveAlert = onDocumentCreated(
       await batch.commit();
     }
 
+    if (
+      process.env.SMS_WEBHOOK_URL?.trim() ||
+      process.env.WHATSAPP_WEBHOOK_URL?.trim()
+    ) {
+      const parentsSnap = await database
+        .collection("users")
+        .where("role", "==", "PARENT")
+        .get();
+      const alertText = formatTransitBridgeMessage({
+        eventType: "BUS_ALERT",
+        busPlate: alert?.busPlate,
+        alertTitle: alert?.title,
+        detail: alert?.detail,
+      });
+      for (const parentDoc of parentsSnap.docs) {
+        const parentData = parentDoc.data();
+        const channel = normalizeChannel(parentData.notificationChannel);
+        if (!shouldDeliverViaSms(channel) && !shouldDeliverViaWhatsapp(channel)) {
+          continue;
+        }
+        await dispatchParentChannelBridge({
+          phone: parentData.phone,
+          channel,
+          message: alertText,
+          metadata: {
+            type: "bus_alert",
+            alertId: event.params.alertId,
+          },
+          logger,
+        });
+      }
+    }
+
     if (hasTransientFailure) {
       throw new Error("One or more active bus alert notifications could not be delivered.");
     }
@@ -100,6 +141,92 @@ exports.notifyOnActiveAlert = onDocumentCreated(
       deviceCount: tokens.length,
       invalidTokenCount: failedTokenReferences.length,
     });
+  },
+);
+
+exports.notifyParentOnStudentStatusChange = onDocumentUpdated(
+  {
+    document: "students/{studentId}",
+    database: DATABASE_ID,
+    region: "us-central1",
+    maxInstances: 10,
+    retry: true,
+  },
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!before || !after) return;
+    if (before.status === after.status) return;
+    if (!["BOARDED", "DROPPED_OFF", "ABSENT"].includes(after.status)) return;
+
+    const parentUid = typeof after.parentUid === "string" ? after.parentUid : "";
+    let channel = "PUSH";
+    let parentPhone = after.parentPhone;
+
+    if (parentUid) {
+      const parentDoc = await database.collection("users").doc(parentUid).get();
+      if (parentDoc.exists) {
+        const parentProfile = parentDoc.data();
+        channel = normalizeChannel(parentProfile?.notificationChannel);
+        if (!parentPhone && parentProfile?.phone) {
+          parentPhone = parentProfile.phone;
+        }
+      }
+
+      if (channel === "PUSH" || channel === "ALL") {
+        const tokenDocs = await database
+          .collection("users")
+          .doc(parentUid)
+          .collection("device_tokens")
+          .get();
+        const tokens = tokenDocs.docs
+          .map((doc) => doc.get("token"))
+          .filter((token) => typeof token === "string" && token.length > 0);
+        if (tokens.length > 0) {
+          await getMessaging().sendEachForMulticast({
+            tokens: tokens.slice(0, FCM_BATCH_SIZE),
+            notification: {
+              title: "Safiri transit update",
+              body: "Student boarding status updated. Open Safiri for details.",
+            },
+            data: {
+              type: "student_status",
+              studentId: event.params.studentId,
+              status: after.status,
+            },
+            android: {
+              priority: "high",
+              notification: {
+                channelId: "safiri_boarding_alerts",
+                tag: `student_${event.params.studentId}`,
+              },
+            },
+          });
+        }
+      }
+    }
+
+    if (shouldDeliverViaSms(channel) || shouldDeliverViaWhatsapp(channel)) {
+      const bridgeBody = formatTransitBridgeMessage({
+        eventType: after.status,
+        studentName: after.name,
+        busPlate: after.assignedBusPlate,
+        pickupStop: after.pickupStop,
+        dropoffStop: after.dropoffStop,
+        boardedTime: after.boardedTime,
+      });
+      await dispatchParentChannelBridge({
+        phone: parentPhone,
+        channel,
+        message: bridgeBody,
+        metadata: {
+          type: "student_status",
+          studentId: event.params.studentId,
+          status: after.status,
+        },
+        logger,
+      });
+    }
   },
 );
 

@@ -97,6 +97,7 @@ service cloud.firestore {
              isNonEmptyString(data.displayName, 1, 100) &&
              data.role in ['PARENT', 'DRIVER', 'ADMIN'] &&
              (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('notificationChannel' in data) || data.notificationChannel in ['PUSH', 'SMS', 'WHATSAPP', 'ALL']) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -117,6 +118,7 @@ service cloud.firestore {
              (!('boardedTime' in data) || (data.boardedTime is string && data.boardedTime.size() <= 40)) &&
              (!('absentReason' in data) || (data.absentReason is string && data.absentReason.size() <= 200)) &&
              (!('parentNote' in data) || (data.parentNote is string && data.parentNote.size() <= 300)) &&
+             (!('transportFeeStatus' in data) || data.transportFeeStatus in ['PAID', 'PARTIAL', 'PENDING', 'SUSPENDED']) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -199,18 +201,18 @@ service cloud.firestore {
                        request.auth.uid == uid &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'phone', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'phone', 'notificationChannel', 'createdAt', 'updatedAt']) &&
                        isValidTimestamp(incoming().createdAt) &&
                        (incoming().role == 'PARENT' || isAdmin());
       allow update: if isSignedIn() && isValidId(uid) && isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'phone', 'updatedAt'])) ||
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'phone', 'notificationChannel', 'updatedAt'])) ||
                          (request.auth.uid == uid &&
                           incoming().role == existing().role &&
                           incoming().email == existing().email &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'notificationChannel', 'updatedAt']))
                        );
       allow delete: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
     }
@@ -258,7 +260,8 @@ service cloud.firestore {
                          'parentUid', 'name', 'initials', 'parentName', 'parentEmail',
                          'parentPhone', 'assignedBusPlate', 'assignedDriverName',
                          'pickupStop', 'dropoffStop', 'status', 'classGrade', 'schoolName',
-                         'boardedTime', 'absentReason', 'parentNote', 'createdAt', 'updatedAt'
+                         'boardedTime', 'absentReason', 'parentNote', 'transportFeeStatus',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidTimestamp(incoming().createdAt) &&
                        (
@@ -266,7 +269,8 @@ service cloud.firestore {
                          (incoming().parentUid == request.auth.uid &&
                           incoming().status == 'NOT_BOARDED' &&
                           incoming().assignedBusPlate == '' &&
-                          incoming().assignedDriverName == '')
+                          incoming().assignedDriverName == '' &&
+                          (!('transportFeeStatus' in incoming()) || incoming().transportFeeStatus == 'PENDING'))
                        );
       allow update: if isSignedIn() && hasOperationalSubscription() && isValidId(studentId) && isValidStudent(incoming()) &&
                        incoming().createdAt == existing().createdAt &&

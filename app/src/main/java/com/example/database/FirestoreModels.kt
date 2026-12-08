@@ -14,6 +14,7 @@ data class FirestoreUserProfile(
     val displayName: String = "",
     val role: String = "PARENT",
     val phone: String? = null,
+    val notificationChannel: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -24,6 +25,7 @@ data class FirestoreUserProfile(
             "displayName" to displayName,
             "role" to role,
             "phone" to phone,
+            "notificationChannel" to notificationChannel,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -73,6 +75,7 @@ data class FirestoreStudent(
     val boardedTime: String? = null,
     val absentReason: String? = null,
     val parentNote: String? = null,
+    val transportFeeStatus: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -94,6 +97,7 @@ data class FirestoreStudent(
             "boardedTime" to boardedTime,
             "absentReason" to absentReason,
             "parentNote" to parentNote,
+            "transportFeeStatus" to transportFeeStatus,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.models.NotificationDeliveryChannel
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -31,7 +32,8 @@ data class SafiriPreferencesSnapshot(
     val adminEmergency: Boolean = true,
     val adminGeofence: Boolean = false,
     val adminDailySummary: Boolean = true,
-    val schoolProfile: SchoolProfileConfig = SchoolProfileConfig()
+    val schoolProfile: SchoolProfileConfig = SchoolProfileConfig(),
+    val notificationChannel: NotificationDeliveryChannel = NotificationDeliveryChannel.PUSH
 )
 
 class SafiriPreferencesStore(context: Context) {
@@ -49,6 +51,10 @@ class SafiriPreferencesStore(context: Context) {
         .map { prefs ->
             val modeName = prefs[KEY_THEME_MODE] ?: AppThemeMode.DARK.name
             val themeMode = runCatching { AppThemeMode.valueOf(modeName) }.getOrDefault(AppThemeMode.DARK)
+            val channelName = prefs[KEY_NOTIFICATION_CHANNEL] ?: NotificationDeliveryChannel.PUSH.name
+            val notificationChannel = runCatching {
+                NotificationDeliveryChannel.valueOf(channelName)
+            }.getOrDefault(NotificationDeliveryChannel.PUSH)
             SafiriPreferencesSnapshot(
                 themeMode = themeMode,
                 parentTenMin = prefs[KEY_PARENT_TEN_MIN] ?: true,
@@ -62,7 +68,8 @@ class SafiriPreferencesStore(context: Context) {
                     schoolName = prefs[KEY_SCHOOL_NAME].orEmpty(),
                     location = prefs[KEY_SCHOOL_LOCATION].orEmpty(),
                     contactEmail = prefs[KEY_SCHOOL_EMAIL].orEmpty()
-                )
+                ),
+                notificationChannel = notificationChannel
             )
         }
 
@@ -106,6 +113,12 @@ class SafiriPreferencesStore(context: Context) {
         }
     }
 
+    suspend fun saveNotificationChannel(channel: NotificationDeliveryChannel) {
+        dataStore.edit { prefs ->
+            prefs[KEY_NOTIFICATION_CHANNEL] = channel.name
+        }
+    }
+
     suspend fun clearAll() {
         dataStore.edit { prefs ->
             prefs.clear()
@@ -124,5 +137,6 @@ class SafiriPreferencesStore(context: Context) {
         val KEY_SCHOOL_NAME = stringPreferencesKey("school_name")
         val KEY_SCHOOL_LOCATION = stringPreferencesKey("school_location")
         val KEY_SCHOOL_EMAIL = stringPreferencesKey("school_email")
+        val KEY_NOTIFICATION_CHANNEL = stringPreferencesKey("notification_channel")
     }
 }

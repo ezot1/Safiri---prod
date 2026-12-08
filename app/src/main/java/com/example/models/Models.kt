@@ -23,6 +23,20 @@ enum class JourneyEventType {
     ALIGHTED
 }
 
+enum class TransportFeeStatus(val label: String) {
+    PAID("Paid"),
+    PARTIAL("Partial"),
+    PENDING("Pending"),
+    SUSPENDED("Suspended")
+}
+
+enum class NotificationDeliveryChannel(val label: String) {
+    PUSH("Push"),
+    SMS("SMS"),
+    WHATSAPP("WhatsApp"),
+    ALL("All")
+}
+
 data class Student(
     val id: String,
     val name: String,
@@ -43,7 +57,8 @@ data class Student(
     val classGrade: String = "Grade 3",
     val schoolName: String = "St. Austin's Academy",
     val photoUrl: String? = null,
-    val routeId: String = "route_1"
+    val routeId: String = "route_1",
+    val transportFeeStatus: TransportFeeStatus = TransportFeeStatus.PENDING
 )
 
 data class ParentStudentLink(

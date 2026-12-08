@@ -97,6 +97,29 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateUserNotificationChannel(
+        uid: String,
+        channel: String
+    ): Result<Unit> {
+        val path = "$COLLECTION_USERS/$uid"
+        return try {
+            db.collection(COLLECTION_USERS).document(uid)
+                .update(
+                    mapOf(
+                        "notificationChannel" to channel,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveDeviceMessagingToken(uid: String, token: String): Result<Unit> {
         val tokenId = tokenDocumentId(token)
         val path = "$COLLECTION_USERS/$uid/$COLLECTION_DEVICE_TOKENS/$tokenId"
@@ -286,6 +309,29 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                         "parentName" to parentName.trim(),
                         "parentEmail" to parentEmail.trim().lowercase(),
                         "parentPhone" to parentPhone.trim(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateStudentTransportFeeByAdmin(
+        studentId: String,
+        transportFeeStatus: String
+    ): Result<Unit> {
+        val path = "$COLLECTION_STUDENTS/$studentId"
+        return try {
+            db.collection(COLLECTION_STUDENTS).document(studentId)
+                .update(
+                    mapOf(
+                        "transportFeeStatus" to transportFeeStatus,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )

@@ -35,6 +35,7 @@ import com.example.components.*
 import com.example.location.DriverLocationTracker
 import com.example.models.InterportalMessage
 import com.example.models.StudentStatus
+import com.example.reporting.AdminReportingAndReach
 import com.example.ui.theme.*
 import com.example.viewmodel.AppViewModel
 
@@ -759,6 +760,50 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val msg = AdminReportingAndReach.buildQuickReachMessage(
+                                        student = student,
+                                        schoolName = student.schoolName
+                                    )
+                                    AdminReportingAndReach.launchWhatsAppReach(context, student.parentPhone, msg)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("driver_whatsapp_btn_${student.id}"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Chat, contentDescription = "WhatsApp Parent", tint = GreenAccent, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("WhatsApp", fontSize = 11.sp, color = GreenAccent, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val msg = AdminReportingAndReach.buildQuickReachMessage(
+                                        student = student,
+                                        schoolName = student.schoolName
+                                    )
+                                    AdminReportingAndReach.launchSmsReach(context, student.parentPhone, msg)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("driver_sms_btn_${student.id}"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Sms, contentDescription = "SMS Parent", tint = AccentBlue, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("SMS", fontSize = 11.sp, color = AccentBlue, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
                             if (student.status != StudentStatus.BOARDED) {
@@ -766,7 +811,7 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
                                     onClick = { viewModel.updateStudentStatus(student.id, StudentStatus.BOARDED) },
                                     colors = ButtonDefaults.buttonColors(containerColor = GreenAccent),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(30.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text("Board Student", color = BackgroundColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -779,7 +824,7 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
                                     onClick = { viewModel.updateStudentStatus(student.id, StudentStatus.DROPPED_OFF) },
                                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(30.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text("Arrived / Drop Off", color = BackgroundColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -791,7 +836,7 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
                                 OutlinedButton(
                                     onClick = { viewModel.updateStudentStatus(student.id, StudentStatus.NOT_BOARDED) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(30.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text("Reset", fontSize = 11.sp, color = TextSecondaryColor)

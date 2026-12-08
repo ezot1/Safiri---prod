@@ -4,12 +4,15 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,8 +45,13 @@ import com.example.models.InterportalMessage
 import com.example.models.Student
 import com.example.models.StudentStatus
 import com.example.models.SubscriptionStatus
+import com.example.models.TransportFeeStatus
+import com.example.reporting.AdminReportingAndReach
 import com.example.ui.theme.*
 import com.example.viewmodel.AppViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun AdminDashboard(
@@ -340,6 +348,11 @@ fun AdminFleetTab(
                 HorizontalDivider(color = BorderColor)
             }
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Monthly CSV Attendance, Fee Eligibility & On-Time Report Export
+        AdminTransitReportExportCard(viewModel = viewModel)
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -1136,6 +1149,35 @@ fun AdminSettingsTab(
                 label = "Subscription details",
                 subLabel = "$subAmount • ${subStatus.name}",
                 onClick = { showSubscriptionDialog = true }
+            )
+            HorizontalDivider(color = BorderColor)
+            val settingsExportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("text/csv")
+            ) { uri ->
+                if (uri != null) {
+                    val csv = viewModel.buildMonthlyTransitReportCsv()
+                    AdminReportingAndReach.writeCsvToUri(context, uri, csv).fold(
+                        onSuccess = {
+                            Toast.makeText(context, "Monthly CSV report exported.", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { error ->
+                            Toast.makeText(
+                                context,
+                                error.localizedMessage ?: "Failed exporting CSV report.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+                }
+            }
+            SettingsRow(
+                icon = Icons.Filled.Download,
+                label = "Export monthly transit CSV",
+                subLabel = "Download attendance, fee eligibility & driver on-time report",
+                onClick = {
+                    val monthTag = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+                    settingsExportLauncher.launch("safiri-transit-report-$monthTag.csv")
+                }
             )
         }
 
@@ -1987,10 +2029,84 @@ fun AdminSOSResolutionBanner(viewModel: AppViewModel) {
 }
 
 @Composable
+fun AdminTransitReportExportCard(viewModel: AppViewModel) {
+    val context = LocalContext.current
+    val students by viewModel.students.collectAsState()
+    val drivers by viewModel.driversList.collectAsState()
+    val paidCount = students.count { it.transportFeeStatus == TransportFeeStatus.PAID }
+
+    val csvExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            val csvContent = viewModel.buildMonthlyTransitReportCsv()
+            AdminReportingAndReach.writeCsvToUri(context, uri, csvContent).fold(
+                onSuccess = {
+                    Toast.makeText(context, "Transit CSV report exported.", Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { error ->
+                    Toast.makeText(
+                        context,
+                        error.localizedMessage ?: "Could not save CSV report.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+        }
+    }
+
+    SafiriCard(testTag = "admin_csv_export_card") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "MONTHLY TRANSIT & FEE REPORTS",
+                    color = TextTertiaryColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "${students.size} students ($paidCount paid) • ${drivers.size} drivers tracked",
+                    color = TextSecondaryColor,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Button(
+                onClick = {
+                    val monthTag = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+                    csvExportLauncher.launch("safiri-transit-report-$monthTag.csv")
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_export_csv_button")
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = "Export CSV", tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Export CSV", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
 fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
     val context = LocalContext.current
     val students by viewModel.students.collectAsState()
+    val schoolProfile by viewModel.schoolProfile.collectAsState()
     var showAddStudentDialog by remember { mutableStateOf(false) }
+    var selectedFeeFilter by remember { mutableStateOf<TransportFeeStatus?>(null) }
+
+    var feeEditingStudent by remember { mutableStateOf<Student?>(null) }
+    var feeSaving by remember { mutableStateOf(false) }
+    var feeError by remember { mutableStateOf("") }
 
     var editingParentStudent by remember { mutableStateOf<Student?>(null) }
     var editParentNameInput by remember { mutableStateOf("") }
@@ -2018,13 +2134,18 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
         mutableStateOf(if (com.example.BuildConfig.DEBUG) "Kilimani Bus Bay" else "")
     }
 
+    val filteredStudents = remember(students, selectedFeeFilter) {
+        if (selectedFeeFilter == null) students
+        else students.filter { it.transportFeeStatus == selectedFeeFilter }
+    }
+
     SafiriCard(testTag = "admin_student_roster_card") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "INTERCONNECTED STUDENT & PARENT DIRECTORY",
                     color = TextTertiaryColor,
@@ -2038,11 +2159,14 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                     fontSize = 11.sp
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Button(
                 onClick = { showAddStudentDialog = true },
                 colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(30.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_add_student_btn"),
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "Add", modifier = Modifier.size(14.dp))
@@ -2051,9 +2175,47 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        students.forEach { student ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = selectedFeeFilter == null,
+                onClick = { selectedFeeFilter = null },
+                label = { Text("All (${students.size})", fontSize = 11.sp) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_fee_filter_all")
+            )
+            TransportFeeStatus.entries.forEach { feeStatus ->
+                val count = students.count { it.transportFeeStatus == feeStatus }
+                FilterChip(
+                    selected = selectedFeeFilter == feeStatus,
+                    onClick = { selectedFeeFilter = feeStatus },
+                    label = { Text("${feeStatus.label} ($count)", fontSize = 11.sp) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_fee_filter_${feeStatus.name.lowercase()}")
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (filteredStudents.isEmpty()) {
+            Text(
+                text = "No students match the selected transport fee filter.",
+                color = TextSecondaryColor,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+
+        filteredStudents.forEach { student ->
             val statusColor = when (student.status) {
                 StudentStatus.BOARDED -> GreenAccent
                 StudentStatus.DROPPED_OFF -> AccentBlue
@@ -2065,6 +2227,12 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                 StudentStatus.DROPPED_OFF -> "ARRIVED"
                 StudentStatus.ABSENT -> "ABSENT"
                 StudentStatus.NOT_BOARDED -> "NOT BOARDED"
+            }
+            val feeColor = when (student.transportFeeStatus) {
+                TransportFeeStatus.PAID -> GreenAccent
+                TransportFeeStatus.PARTIAL -> AccentBlue
+                TransportFeeStatus.PENDING -> AmberAccent
+                TransportFeeStatus.SUSPENDED -> RedAccent
             }
 
             Column(
@@ -2080,7 +2248,10 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
@@ -2114,12 +2285,15 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                             Text(text = "Email: ${student.parentEmail}", color = AccentBlue, fontSize = 10.sp)
                         }
                     }
-                    SafiriTag(text = statusLabel, color = statusColor)
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SafiriTag(text = statusLabel, color = statusColor)
+                        SafiriTag(text = "Fee: ${student.transportFeeStatus.label}", color = feeColor)
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Bus: ${student.assignedBusPlate} • Driver: ${student.assignedDriverName} • Stop: ${student.pickupStop}",
+                    text = "Bus: ${student.assignedBusPlate.ifBlank { "Pending" }} • Driver: ${student.assignedDriverName.ifBlank { "Pending" }} • Stop: ${student.pickupStop}",
                     color = TextTertiaryColor,
                     fontSize = 10.sp
                 )
@@ -2132,7 +2306,68 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val msg = AdminReportingAndReach.buildQuickReachMessage(
+                                student = student,
+                                schoolName = schoolProfile.schoolName
+                            )
+                            AdminReportingAndReach.launchWhatsAppReach(context, student.parentPhone, msg)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_whatsapp_btn_${student.id}"),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Chat, contentDescription = "WhatsApp Parent", modifier = Modifier.size(13.dp), tint = GreenAccent)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("WhatsApp", fontSize = 10.sp, color = GreenAccent, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val msg = AdminReportingAndReach.buildQuickReachMessage(
+                                student = student,
+                                schoolName = schoolProfile.schoolName
+                            )
+                            AdminReportingAndReach.launchSmsReach(context, student.parentPhone, msg)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_sms_btn_${student.id}"),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Sms, contentDescription = "SMS Parent", modifier = Modifier.size(13.dp), tint = AccentBlue)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("SMS", fontSize = 10.sp, color = AccentBlue, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            feeEditingStudent = student
+                            feeError = ""
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_fee_btn_${student.id}"),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text("Fee Status", fontSize = 10.sp, color = feeColor, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     OutlinedButton(
                         onClick = {
                             assigningBusStudent = student
@@ -2143,7 +2378,9 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                             assignmentError = ""
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
@@ -2153,7 +2390,6 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = {
                             editingParentStudent = student
@@ -2162,7 +2398,9 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                             editParentPhoneInput = student.parentPhone
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Icon(Icons.Filled.PersonAdd, contentDescription = "Link Parent", modifier = Modifier.size(12.dp), tint = PurpleAccent)
@@ -2172,6 +2410,72 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                 }
             }
         }
+    }
+
+    feeEditingStudent?.let { student ->
+        AlertDialog(
+            onDismissRequest = { if (!feeSaving) feeEditingStudent = null },
+            title = {
+                Text(
+                    "Transport Fee Eligibility",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimaryColor
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Set transport eligibility for ${student.name}:",
+                        fontSize = 12.sp,
+                        color = TextSecondaryColor
+                    )
+                    TransportFeeStatus.entries.forEach { option ->
+                        val isCurrent = student.transportFeeStatus == option
+                        OutlinedButton(
+                            enabled = !feeSaving,
+                            onClick = {
+                                feeSaving = true
+                                feeError = ""
+                                viewModel.updateStudentTransportFee(student.id, option) { ok, msg ->
+                                    feeSaving = false
+                                    if (ok) {
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        feeEditingStudent = null
+                                    } else {
+                                        feeError = msg
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_fee_option_${option.name.lowercase()}"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = if (isCurrent) "${option.label} (Current)" else option.label,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                color = TextPrimaryColor
+                            )
+                        }
+                    }
+                    if (feeError.isNotBlank()) {
+                        Text(feeError, color = RedAccent, fontSize = 11.sp)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    enabled = !feeSaving,
+                    onClick = { feeEditingStudent = null }
+                ) {
+                    Text("Close", color = TextSecondaryColor)
+                }
+            },
+            containerColor = SurfaceColor
+        )
     }
 
     assigningBusStudent?.let { student ->
