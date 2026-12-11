@@ -29,6 +29,18 @@ android {
     buildConfigField("String", "GOOGLE_MAPS_API_KEY", "\"$escapedGoogleMapsApiKey\"")
     manifestPlaceholders["GOOGLE_MAPS_API_KEY"] =
         googleMapsApiKey.ifBlank { "YOUR_GOOGLE_MAPS_API_KEY" }
+
+    val supabaseUrl = System.getenv("SUPABASE_URL").orEmpty()
+    val escapedSupabaseUrl = supabaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+    buildConfigField("String", "SUPABASE_URL", "\"$escapedSupabaseUrl\"")
+
+    val supabaseAnonKey = System.getenv("SUPABASE_ANON_KEY").orEmpty()
+    val escapedSupabaseAnonKey = supabaseAnonKey.replace("\\", "\\\\").replace("\"", "\\\"")
+    buildConfigField("String", "SUPABASE_ANON_KEY", "\"$escapedSupabaseAnonKey\"")
+
+    val supabaseStorageBucket = System.getenv("SUPABASE_STORAGE_BUCKET").orEmpty().ifBlank { "safiri-storage" }
+    val escapedSupabaseBucket = supabaseStorageBucket.replace("\\", "\\\\").replace("\"", "\\\"")
+    buildConfigField("String", "SUPABASE_STORAGE_BUCKET", "\"$escapedSupabaseBucket\"")
   }
 
   signingConfigs {
@@ -117,7 +129,7 @@ dependencies {
   // implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  // implementation(libs.coil.compose)
+  implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
@@ -137,7 +149,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

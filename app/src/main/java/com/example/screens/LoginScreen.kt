@@ -57,7 +57,10 @@ fun LoginScreen(
         ParentSignupScreen(
             viewModel = viewModel,
             onBackToLogin = { showParentSignupWizard = false },
-            modifier = modifier
+            modifier = modifier,
+            initialFullName = fullName,
+            initialEmail = email,
+            initialPassword = password
         )
         return
     }
@@ -78,6 +81,12 @@ fun LoginScreen(
             onUnauthenticated = {},
             scope = coroutineScope
         )
+    }
+
+    LaunchedEffect(isSignUpMode) {
+        if (isSignUpMode && selectedRole != UserRole.PARENT) {
+            selectedRole = UserRole.PARENT
+        }
     }
 
     LaunchedEffect(selectedRole, isSignUpMode) {
@@ -309,10 +318,16 @@ fun LoginScreen(
 
         RoleCard(
             title = "Driver",
-            description = "Log routes, track boarding students & send SOS.",
+            description = if (isSignUpMode) {
+                "Provisioned by your School Administrator (use Sign In tab)."
+            } else {
+                "Log routes, track boarding students & send SOS."
+            },
             icon = Icons.Filled.DriveEta,
             selected = selectedRole == UserRole.DRIVER,
             accentColor = GreenAccent,
+            enabled = !isSignUpMode,
+            badgeText = if (isSignUpMode) "Sign In only" else null,
             onClick = { selectedRole = UserRole.DRIVER },
             testTag = "role_driver_card"
         )
@@ -321,10 +336,16 @@ fun LoginScreen(
 
         RoleCard(
             title = "School Administrator",
-            description = "Monitor the full fleet, manage rosters, send alerts.",
+            description = if (isSignUpMode) {
+                "Provisioned by your School Administrator (use Sign In tab)."
+            } else {
+                "Monitor the full fleet, manage rosters, send alerts."
+            },
             icon = Icons.Filled.School,
             selected = selectedRole == UserRole.ADMIN,
             accentColor = PurpleAccent,
+            enabled = !isSignUpMode,
+            badgeText = if (isSignUpMode) "Sign In only" else null,
             onClick = { selectedRole = UserRole.ADMIN },
             testTag = "role_admin_card"
         )
@@ -500,6 +521,10 @@ fun LoginScreen(
         // --- GOOGLE AUTHENTICATION BUTTON (Jetpack Credential Manager) ---
         OutlinedButton(
             onClick = {
+                if (isSignUpMode && selectedRole != UserRole.PARENT) {
+                    errorMessage = "Only Parent accounts can self-register. Switch to Sign In for Driver or Administrator."
+                    return@OutlinedButton
+                }
                 errorMessage = null
                 isGoogleSigningIn = true
                 GoogleAuthHelper.onGoogleSignInClicked(
@@ -608,10 +633,16 @@ fun RoleCard(
     selected: Boolean,
     accentColor: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    enabled: Boolean = true,
+    badgeText: String? = null
 ) {
-    val cardBg = if (selected) Surface2Color else SurfaceColor
-    val cardBorderColor = if (selected) accentColor else BorderColor
+    val cardBg = when {
+        !enabled -> SurfaceColor.copy(alpha = 0.55f)
+        selected -> Surface2Color
+        else -> SurfaceColor
+    }
+    val cardBorderColor = if (selected && enabled) accentColor else BorderColor
 
     Row(
         modifier = Modifier
@@ -619,7 +650,7 @@ fun RoleCard(
             .clip(RoundedCornerShape(16.dp))
             .background(cardBg)
             .border(1.dp, cardBorderColor, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(16.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
@@ -628,13 +659,13 @@ fun RoleCard(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (selected) accentColor.copy(alpha = 0.2f) else Surface2Color),
+                .background(if (selected && enabled) accentColor.copy(alpha = 0.2f) else Surface2Color),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = "$title Icon",
-                tint = if (selected) accentColor else TextSecondaryColor,
+                tint = if (selected && enabled) accentColor else TextSecondaryColor.copy(alpha = if (enabled) 1f else 0.6f),
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -649,11 +680,22 @@ fun RoleCard(
             ) {
                 Text(
                     text = title,
-                    color = if (selected) accentColor else TextPrimaryColor,
+                    color = when {
+                        !enabled -> TextSecondaryColor
+                        selected -> accentColor
+                        else -> TextPrimaryColor
+                    },
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
-                if (selected) {
+                if (!badgeText.isNullOrBlank()) {
+                    Text(
+                        text = badgeText,
+                        color = TextTertiaryColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (selected) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
                         contentDescription = "Selected",
@@ -664,7 +706,7 @@ fun RoleCard(
             }
             Text(
                 text = description,
-                color = TextSecondaryColor,
+                color = TextSecondaryColor.copy(alpha = if (enabled) 1f else 0.75f),
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 modifier = Modifier.padding(top = 2.dp)

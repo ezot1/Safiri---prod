@@ -7,7 +7,9 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import coil.compose.AsyncImage
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -646,6 +648,7 @@ fun ParentMeTab(viewModel: AppViewModel) {
     val currentUserName by viewModel.currentUserName.collectAsState()
     val currentUserEmail by viewModel.currentUser.collectAsState()
     val currentUserPhone by viewModel.currentUserPhone.collectAsState()
+    val currentChild by viewModel.currentChild.collectAsState()
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -743,6 +746,113 @@ fun ParentMeTab(viewModel: AppViewModel) {
         Spacer(modifier = Modifier.height(6.dp))
         SafiriTag(text = "Parent Account", color = AccentBlue)
 
+        val linkedChild = currentChild
+        if (linkedChild != null) {
+            Spacer(modifier = Modifier.height(20.dp))
+            var isUploadingPhoto by remember { mutableStateOf(false) }
+            val childPhotoLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.PickVisualMedia()
+            ) { uri ->
+                if (uri != null) {
+                    isUploadingPhoto = true
+                    viewModel.uploadStudentPhotoToSupabase(linkedChild.id, uri) { _, msg ->
+                        isUploadingPhoto = false
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            SafiriCard(testTag = "parent_student_photo_card") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(linkedChild.avatarColor.copy(alpha = 0.2f))
+                            .border(1.5.dp, linkedChild.avatarColor, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val photoUrl = linkedChild.photoUrl
+                        if (!photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = photoUrl,
+                                contentDescription = "${linkedChild.name} Photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = linkedChild.initials,
+                                color = linkedChild.avatarColor,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "STUDENT PROFILE & PHOTO",
+                            color = TextTertiaryColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = linkedChild.name,
+                            color = TextPrimaryColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = buildString {
+                                append(linkedChild.assignedBusPlate.ifBlank { "Pending bus assignment" })
+                                append(" • ")
+                                append(
+                                    if (viewModel.isSupabaseStorageConfigured) {
+                                        "Supabase Storage linked"
+                                    } else {
+                                        "Add Supabase secrets to sync"
+                                    }
+                                )
+                            },
+                            color = TextSecondaryColor,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        childPhotoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !isUploadingPhoto,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("parent_upload_child_photo_button")
+                ) {
+                    if (isUploadingPhoto) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Uploading to Supabase...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.CloudUpload,
+                            contentDescription = "Upload Student Photo",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Update Child Photo", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
 

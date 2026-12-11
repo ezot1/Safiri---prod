@@ -1179,6 +1179,29 @@ fun AdminSettingsTab(
                     settingsExportLauncher.launch("safiri-transit-report-$monthTag.csv")
                 }
             )
+            HorizontalDivider(color = BorderColor)
+            SettingsRow(
+                icon = Icons.Filled.CloudDone,
+                label = "Cloud Storage (Supabase)",
+                subLabel = if (viewModel.isSupabaseStorageConfigured) {
+                    "Connected to bucket ${com.example.BuildConfig.SUPABASE_STORAGE_BUCKET}"
+                } else {
+                    "Secrets needed (SUPABASE_URL, SUPABASE_ANON_KEY)"
+                },
+                onClick = {
+                    if (viewModel.isSupabaseStorageConfigured) {
+                        viewModel.syncMonthlyReportToSupabase { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -2055,42 +2078,70 @@ fun AdminTransitReportExportCard(viewModel: AppViewModel) {
         }
     }
 
+    var isSyncingSupabase by remember { mutableStateOf(false) }
+
     SafiriCard(testTag = "admin_csv_export_card") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "MONTHLY TRANSIT & FEE REPORTS",
-                    color = TextTertiaryColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${students.size} students ($paidCount paid) • ${drivers.size} drivers tracked",
-                    color = TextSecondaryColor,
-                    fontSize = 12.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Button(
-                onClick = {
-                    val monthTag = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
-                    csvExportLauncher.launch("safiri-transit-report-$monthTag.csv")
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("admin_export_csv_button")
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "MONTHLY TRANSIT & FEE REPORTS",
+                color = TextTertiaryColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "${students.size} students ($paidCount paid) • ${drivers.size} drivers tracked",
+                color = TextSecondaryColor,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.Download, contentDescription = "Export CSV", tint = Color.White, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Export CSV", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = {
+                        val monthTag = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+                        csvExportLauncher.launch("safiri-transit-report-$monthTag.csv")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_export_csv_button")
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = "Export CSV", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export CSV", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        isSyncingSupabase = true
+                        viewModel.syncMonthlyReportToSupabase { _, msg ->
+                            isSyncingSupabase = false
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    enabled = !isSyncingSupabase,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_sync_supabase_button")
+                ) {
+                    if (isSyncingSupabase) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Syncing...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Filled.CloudUpload, contentDescription = "Sync Supabase", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Sync Supabase", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }

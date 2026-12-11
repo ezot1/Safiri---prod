@@ -76,6 +76,7 @@ data class FirestoreStudent(
     val absentReason: String? = null,
     val parentNote: String? = null,
     val transportFeeStatus: String? = null,
+    val photoUrl: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -98,6 +99,7 @@ data class FirestoreStudent(
             "absentReason" to absentReason,
             "parentNote" to parentNote,
             "transportFeeStatus" to transportFeeStatus,
+            "photoUrl" to photoUrl,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )

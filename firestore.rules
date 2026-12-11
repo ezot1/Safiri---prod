@@ -119,6 +119,7 @@ service cloud.firestore {
              (!('absentReason' in data) || (data.absentReason is string && data.absentReason.size() <= 200)) &&
              (!('parentNote' in data) || (data.parentNote is string && data.parentNote.size() <= 300)) &&
              (!('transportFeeStatus' in data) || data.transportFeeStatus in ['PAID', 'PARTIAL', 'PENDING', 'SUSPENDED']) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500 && (data.photoUrl == '' || data.photoUrl.matches('^https://.*')))) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -261,7 +262,7 @@ service cloud.firestore {
                          'parentPhone', 'assignedBusPlate', 'assignedDriverName',
                          'pickupStop', 'dropoffStop', 'status', 'classGrade', 'schoolName',
                          'boardedTime', 'absentReason', 'parentNote', 'transportFeeStatus',
-                         'createdAt', 'updatedAt'
+                         'photoUrl', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTimestamp(incoming().createdAt) &&
                        (
@@ -279,7 +280,7 @@ service cloud.firestore {
                          (existing().parentUid == request.auth.uid &&
                           incoming().parentUid == existing().parentUid &&
                           incoming().status in ['NOT_BOARDED', 'ABSENT'] &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['parentNote', 'pickupStop', 'status', 'absentReason', 'updatedAt']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['parentNote', 'pickupStop', 'status', 'absentReason', 'photoUrl', 'updatedAt']) &&
                           (!incoming().diff(existing()).affectedKeys().hasAny(['pickupStop']) ||
                            existing().assignedBusPlate == '')) ||
                          (isAssignedDriverToBus(existing().assignedBusPlate) &&

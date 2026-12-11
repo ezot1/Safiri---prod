@@ -9,6 +9,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.gms.tasks.Task
@@ -144,7 +146,19 @@ object GoogleAuthHelper {
 
         scope.launch {
             try {
-                val result = credentialManager.getCredential(activity, request)
+                val result = try {
+                    credentialManager.getCredential(activity, request)
+                } catch (providerEx: GetCredentialProviderConfigurationException) {
+                    Log.w(TAG, "Primary Google button provider unavailable, retrying with GetGoogleIdOption", providerEx)
+                    val fallbackOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(clientId)
+                        .build()
+                    val fallbackRequest = GetCredentialRequest.Builder()
+                        .addCredentialOption(fallbackOption)
+                        .build()
+                    credentialManager.getCredential(activity, fallbackRequest)
+                }
                 val credential = result.credential
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
@@ -162,6 +176,17 @@ object GoogleAuthHelper {
             } catch (e: GetCredentialCancellationException) {
                 Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
                 onAuthCancelled()
+            } catch (e: GetCredentialProviderConfigurationException) {
+                Log.e(TAG, "Google Credential Manager provider configuration error", e)
+                onAuthError(
+                    "Google Sign-In provider is unavailable on this device. Please update Google Play Services or sign up with email below."
+                )
+            } catch (e: NoCredentialException) {
+                Log.w(TAG, "No Google credentials found on device", e)
+                onAuthError("No Google account found on this device. Add a Google account or use Email Sign Up.")
+            } catch (e: GetCredentialException) {
+                Log.e(TAG, "Credential Manager error", e)
+                onAuthError(e.errorMessage?.toString() ?: "Google Sign-In failed. Please try email sign up.")
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
                 onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")

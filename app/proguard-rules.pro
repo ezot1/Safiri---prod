@@ -32,3 +32,9 @@
 # Google Play Services & Credential Manager
 -keep class com.google.android.gms.** { *; }
 -dontwarn com.google.android.gms.**
+-keep class androidx.credentials.** { *; }
+-keepclassmembers class androidx.credentials.** { *; }
+-keep interface androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keepclassmembers class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**

@@ -787,5 +787,26 @@ test("Notification channel preference and admin-only transport fee eligibility r
       updatedAt: serverTimestamp(),
     })
   );
+
+  // Student photoUrl: valid https:// Supabase URL succeeds; http:// or javascript: fails
+  await assertSucceeds(
+    aliceDb.collection("students").doc("st_fee_valid").update({
+      photoUrl: "https://example.supabase.co/storage/v1/object/public/safiri-storage/students/st_fee_valid.jpg",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("students").doc("st_fee_valid").update({
+      photoUrl: "http://insecure.example.com/photo.jpg",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("students").doc("st_fee_valid").update({
+      photoUrl: "javascript:alert(1)",
+      updatedAt: serverTimestamp(),
+    })
+  );
 });
+
 

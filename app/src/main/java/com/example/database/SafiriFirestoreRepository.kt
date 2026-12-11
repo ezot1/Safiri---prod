@@ -345,6 +345,29 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateStudentPhotoUrl(
+        studentId: String,
+        photoUrl: String
+    ): Result<Unit> {
+        val path = "$COLLECTION_STUDENTS/$studentId"
+        return try {
+            db.collection(COLLECTION_STUDENTS).document(studentId)
+                .update(
+                    mapOf(
+                        "photoUrl" to photoUrl.trim(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun getStudentById(studentId: String): Result<FirestoreStudent?> {
         val path = "$COLLECTION_STUDENTS/$studentId"
         return try {

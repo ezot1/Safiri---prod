@@ -1,6 +1,10 @@
 package com.example.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +34,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.ui.theme.*
 import com.example.viewmodel.AppViewModel
 
@@ -37,7 +43,10 @@ import com.example.viewmodel.AppViewModel
 fun ParentSignupScreen(
     viewModel: AppViewModel,
     onBackToLogin: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialFullName: String = "",
+    initialEmail: String = "",
+    initialPassword: String = ""
 ) {
     var step by remember { mutableIntStateOf(1) }
 
@@ -50,10 +59,18 @@ fun ParentSignupScreen(
     }
 
     // Form states
-    var fullName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var fullName by remember { mutableStateOf(initialFullName) }
+    var email by remember { mutableStateOf(initialEmail) }
+    var password by remember { mutableStateOf(initialPassword) }
     var phone by remember { mutableStateOf("+254 ") }
+    var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedPhotoUri = uri
+        }
+    }
 
     var childName by remember { mutableStateOf("") }
     var childGrade by remember {
@@ -641,6 +658,98 @@ fun ParentSignupScreen(
                             }
                         }
 
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Text(
+                            text = "STUDENT PHOTO (OPTIONAL — SUPABASE STORAGE)",
+                            color = TextTertiaryColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SurfaceColor)
+                                .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(avatarColors[selectedAvatarIndex].copy(alpha = 0.2f))
+                                    .border(1.5.dp, avatarColors[selectedAvatarIndex], CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selectedPhotoUri != null) {
+                                    AsyncImage(
+                                        model = selectedPhotoUri,
+                                        contentDescription = "Selected Student Photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.AddAPhoto,
+                                        contentDescription = "No Student Photo Selected",
+                                        tint = avatarColors[selectedAvatarIndex],
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (selectedPhotoUri != null) "Photo ready for upload" else "Add student ID photo",
+                                    color = TextPrimaryColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (viewModel.isSupabaseStorageConfigured) {
+                                        "Backed up securely to Supabase Storage"
+                                    } else {
+                                        "Stored locally until Supabase secrets are set"
+                                    },
+                                    color = TextSecondaryColor,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("signup_pick_photo_button")
+                            ) {
+                                Text(
+                                    text = if (selectedPhotoUri != null) "Change" else "Choose",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (selectedPhotoUri != null) {
+                                IconButton(
+                                    onClick = { selectedPhotoUri = null },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear selected photo",
+                                        tint = TextSecondaryColor
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(32.dp))
 
                         Button(
@@ -707,12 +816,21 @@ fun ParentSignupScreen(
                                             .border(2.dp, avatarColors[selectedAvatarIndex], CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Face,
-                                            contentDescription = "Child Avatar",
-                                            tint = avatarColors[selectedAvatarIndex],
-                                            modifier = Modifier.size(32.dp)
-                                        )
+                                        if (selectedPhotoUri != null) {
+                                            AsyncImage(
+                                                model = selectedPhotoUri,
+                                                contentDescription = "Child Photo Preview",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.Face,
+                                                contentDescription = "Child Avatar",
+                                                tint = avatarColors[selectedAvatarIndex],
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        }
                                     }
                                     Spacer(modifier = Modifier.width(16.dp))
                                     Column {
@@ -762,7 +880,7 @@ fun ParentSignupScreen(
                                     childGrade = childGrade,
                                     schoolName = schoolName,
                                     pickupStop = pickupStop,
-                                    photoUrl = null
+                                    photoUri = selectedPhotoUri
                                 ) { success, msg ->
                                     isLoading = false
                                     if (!success) {

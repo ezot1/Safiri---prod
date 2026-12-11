@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -43,6 +44,7 @@ import com.example.reporting.AdminReportingAndReach
 import com.example.security.AppRateLimiter
 import com.example.security.GoogleAuthHelper
 import com.example.security.SharedPreferencesRateLimitStore
+import com.example.storage.SupabaseStorageRepository
 import com.example.ui.theme.*
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -124,6 +126,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val isFirestoreEnabled: Boolean
         get() = firestore != null
+
+    private val supabaseStorageRepository by lazy {
+        SupabaseStorageRepository()
+    }
+
+    val isSupabaseStorageConfigured: Boolean
+        get() = supabaseStorageRepository.isConfigured
 
     private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation ->
         addOnCompleteListener { task ->
@@ -2159,6 +2168,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         schoolName: String,
         pickupStop: String,
         photoUrl: String? = null,
+        photoUri: Uri? = null,
         onComplete: (Boolean, String) -> Unit
     ) {
         val trimmedEmail = parentEmail.trim().lowercase()
@@ -2253,23 +2263,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     cacheFirebaseEmailUser(trimmedEmail, trimmedParentName, UserRole.PARENT)
                 }
 
+                var finalStudent = newStudent
+                var photoSyncNote = ""
+                if (photoUri != null) {
+                    if (supabaseStorageRepository.isConfigured) {
+                        val uploadResult = supabaseStorageRepository.uploadImageUri(
+                            context = getApplication(),
+                            imageUri = photoUri,
+                            folder = "students",
+                            fileBaseName = newStudentId
+                        )
+                        uploadResult.onSuccess { uploadedUrl ->
+                            finalStudent = finalStudent.copy(photoUrl = uploadedUrl)
+                            firestoreRepository?.updateStudentPhotoUrl(newStudentId, uploadedUrl)
+                        }.onFailure { err ->
+                            photoSyncNote = " (Photo sync skipped: ${err.localizedMessage ?: "storage error"})"
+                        }
+                    } else {
+                        finalStudent = finalStudent.copy(photoUrl = photoUri.toString())
+                        photoSyncNote = " (Local photo saved; add Supabase secrets for cloud backup)"
+                    }
+                }
+
                 _currentUser.value = trimmedEmail
                 _currentRole.value = UserRole.PARENT
                 _currentUserName.value = trimmedParentName
-                _students.value = _students.value + newStudent
+                _students.value = _students.value + finalStudent
                 _parentStudentLinks.value = _parentStudentLinks.value + ParentStudentLink(
                     parentId = trimmedEmail,
                     studentId = newStudentId,
                     relationship = "parent",
                     isPrimary = true
                 )
-                if (BuildConfig.DEBUG) addDemoRegistrationEvent(newStudent)
+                if (BuildConfig.DEBUG) addDemoRegistrationEvent(finalStudent)
                 firebaseUid?.let { startFirestoreRealtimeSync(it, UserRole.PARENT) }
 
                 val message = if (isLocalDemo) {
-                    "Demo account created locally. Configure Firebase for cloud registration."
+                    "Demo account created locally. Configure Firebase for cloud registration.$photoSyncNote"
                 } else {
-                    "Registration successful!"
+                    "Registration successful!$photoSyncNote"
                 }
                 onComplete(true, message)
             } catch (e: CancellationException) {
@@ -2277,6 +2309,68 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 onComplete(false, "Registration failed: ${authErrorMessage(e)}")
             }
+        }
+    }
+
+    fun uploadStudentPhotoToSupabase(
+        studentId: String,
+        imageUri: Uri,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            if (!supabaseStorageRepository.isConfigured) {
+                _students.value = _students.value.map { st ->
+                    if (st.id == studentId) st.copy(photoUrl = imageUri.toString()) else st
+                }
+                onComplete(
+                    false,
+                    "Supabase Storage not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets."
+                )
+                return@launch
+            }
+
+            supabaseStorageRepository.uploadImageUri(
+                context = getApplication(),
+                imageUri = imageUri,
+                folder = "students",
+                fileBaseName = studentId
+            ).fold(
+                onSuccess = { publicUrl ->
+                    _students.value = _students.value.map { st ->
+                        if (st.id == studentId) st.copy(photoUrl = publicUrl) else st
+                    }
+                    val repo = firestoreRepository
+                    if (repo != null && firebaseAuth?.currentUser != null) {
+                        repo.updateStudentPhotoUrl(studentId, publicUrl)
+                    }
+                    onComplete(true, "Student photo saved to Supabase Storage.")
+                },
+                onFailure = { error ->
+                    onComplete(false, error.localizedMessage ?: "Could not upload photo to Supabase Storage.")
+                }
+            )
+        }
+    }
+
+    fun syncMonthlyReportToSupabase(onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
+        if (_currentRole.value != UserRole.ADMIN) {
+            onComplete(false, "Only a school administrator can upload transit reports.")
+            return
+        }
+        viewModelScope.launch {
+            val monthTag = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+            val csvContent = buildMonthlyTransitReportCsv()
+            supabaseStorageRepository.uploadCsvReport(
+                fileName = "safiri-transit-report-$monthTag.csv",
+                csvContent = csvContent
+            ).fold(
+                onSuccess = {
+                    onComplete(true, "Monthly transit report backed up to Supabase Storage.")
+                },
+                onFailure = { error ->
+                    onComplete(false, error.localizedMessage ?: "Could not sync report to Supabase Storage.")
+                }
+            )
         }
     }
 
@@ -3200,6 +3294,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         parentNote = fs.parentNote,
                         classGrade = fs.classGrade.orEmpty(),
                         schoolName = fs.schoolName.orEmpty(),
+                        photoUrl = fs.photoUrl,
                         transportFeeStatus = fs.transportFeeStatus?.let { raw ->
                             runCatching { TransportFeeStatus.valueOf(raw) }.getOrNull()
                         } ?: TransportFeeStatus.PENDING
@@ -3718,7 +3813,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         boardedTime = boardedTime,
         absentReason = absentReason,
         parentNote = parentNote,
-        transportFeeStatus = transportFeeStatus.name
+        transportFeeStatus = transportFeeStatus.name,
+        photoUrl = photoUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
     )
 
     fun persistStudentToFirestore(student: Student) {
