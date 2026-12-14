@@ -1182,23 +1182,11 @@ fun AdminSettingsTab(
             HorizontalDivider(color = BorderColor)
             SettingsRow(
                 icon = Icons.Filled.CloudDone,
-                label = "Cloud Storage (Supabase)",
-                subLabel = if (viewModel.isSupabaseStorageConfigured) {
-                    "Connected to bucket ${com.example.BuildConfig.SUPABASE_STORAGE_BUCKET}"
-                } else {
-                    "Secrets needed (SUPABASE_URL, SUPABASE_ANON_KEY)"
-                },
+                label = "Cloud Storage",
+                subLabel = "Connected to ${viewModel.cloudStorageProviderLabel}",
                 onClick = {
-                    if (viewModel.isSupabaseStorageConfigured) {
-                        viewModel.syncMonthlyReportToSupabase { _, msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        }
-                    } else {
-                        Toast.makeText(
-                            context,
-                            "Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                    viewModel.syncMonthlyReportToSupabase { _, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     }
                 }
             )
@@ -2137,9 +2125,9 @@ fun AdminTransitReportExportCard(viewModel: AppViewModel) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Syncing...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     } else {
-                        Icon(Icons.Filled.CloudUpload, contentDescription = "Sync Supabase", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.CloudUpload, contentDescription = "Sync Cloud", modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sync Supabase", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Sync Cloud", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -2303,15 +2291,14 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(student.avatarColor.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = student.initials, color = student.avatarColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
+                        StudentAvatarImage(
+                            photoUrl = student.photoUrl,
+                            initials = student.initials,
+                            accentColor = student.avatarColor,
+                            contentDescription = "${student.name} Photo",
+                            modifier = Modifier.size(36.dp),
+                            fontSize = 12.sp
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(text = student.name, color = TextPrimaryColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)

@@ -119,7 +119,13 @@ service cloud.firestore {
              (!('absentReason' in data) || (data.absentReason is string && data.absentReason.size() <= 200)) &&
              (!('parentNote' in data) || (data.parentNote is string && data.parentNote.size() <= 300)) &&
              (!('transportFeeStatus' in data) || data.transportFeeStatus in ['PAID', 'PARTIAL', 'PENDING', 'SUSPENDED']) &&
-             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500 && (data.photoUrl == '' || data.photoUrl.matches('^https://.*')))) &&
+             (!('photoUrl' in data) || (
+               data.photoUrl is string && (
+                 data.photoUrl == '' ||
+                 (data.photoUrl.size() <= 1024 && data.photoUrl.matches('^https://.*')) ||
+                 (data.photoUrl.size() <= 160000 && data.photoUrl.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'))
+               )
+             )) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -168,6 +174,17 @@ service cloud.firestore {
              data.speed is int && data.speed >= 0 && data.speed <= 200 &&
              (data.lat is int || data.lat is float) && data.lat >= -90 && data.lat <= 90 &&
              (data.lng is int || data.lng is float) && data.lng >= -180 && data.lng <= 180 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTransitReport(data) {
+      return isNonEmptyString(data.monthTag, 4, 20) &&
+             isNonEmptyString(data.schoolName, 1, 120) &&
+             data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 10000 &&
+             data.paidCount is int && data.paidCount >= 0 && data.paidCount <= 10000 &&
+             data.driverCount is int && data.driverCount >= 0 && data.driverCount <= 1000 &&
+             isNonEmptyString(data.csvContent, 1, 400000) &&
+             isNonEmptyString(data.createdByUid, 1, 128) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -391,6 +408,22 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['occupancyCount', 'status', 'speed', 'lat', 'lng', 'updatedAt']))
                        );
       allow delete: if isSignedIn() && hasOperationalSubscription() && isValidId(busId) && isAdmin();
+    }
+
+    match /transit_reports/{reportId} {
+      allow get, list: if isSignedIn() && hasOperationalSubscription() && isAdmin();
+      allow create, update: if isSignedIn() && hasOperationalSubscription() && isValidId(reportId) && isAdmin() &&
+                               isValidTransitReport(incoming()) &&
+                               incoming().createdByUid == request.auth.uid &&
+                               incoming().keys().hasAll([
+                                 'monthTag', 'schoolName', 'studentCount', 'paidCount',
+                                 'driverCount', 'csvContent', 'createdByUid', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'monthTag', 'schoolName', 'studentCount', 'paidCount',
+                                 'driverCount', 'csvContent', 'createdByUid', 'updatedAt'
+                               ]);
+      allow delete: if isSignedIn() && hasOperationalSubscription() && isValidId(reportId) && isAdmin();
     }
   }
 }

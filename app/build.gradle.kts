@@ -22,7 +22,32 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    val googleMapsApiKey = System.getenv("GOOGLE_MAPS_API_KEY").orEmpty()
+    val dotEnvFile = rootProject.file(".env")
+    val dotEnvValues: Map<String, String> = if (dotEnvFile.exists()) {
+      dotEnvFile.readLines()
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+        .associate { line ->
+          val idx = line.indexOf('=')
+          val k = line.substring(0, idx).trim()
+          val v = line.substring(idx + 1).trim().removeSurrounding("\"").removeSurrounding("'")
+          k to v
+        }
+    } else {
+      emptyMap()
+    }
+    fun resolveSecret(vararg keys: String): String {
+      for (key in keys) {
+        val envVal = System.getenv(key)?.trim().orEmpty()
+        if (envVal.isNotEmpty()) return envVal
+        val fileVal = dotEnvValues[key]?.trim().orEmpty()
+        if (fileVal.isNotEmpty()) return fileVal
+      }
+      return ""
+    }
+
+    val googleMapsApiKey = resolveSecret("GOOGLE_MAPS_API_KEY")
     val escapedGoogleMapsApiKey = googleMapsApiKey
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
@@ -30,15 +55,21 @@ android {
     manifestPlaceholders["GOOGLE_MAPS_API_KEY"] =
         googleMapsApiKey.ifBlank { "YOUR_GOOGLE_MAPS_API_KEY" }
 
-    val supabaseUrl = System.getenv("SUPABASE_URL").orEmpty()
+    val supabaseUrl = resolveSecret("SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL")
     val escapedSupabaseUrl = supabaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")
     buildConfigField("String", "SUPABASE_URL", "\"$escapedSupabaseUrl\"")
 
-    val supabaseAnonKey = System.getenv("SUPABASE_ANON_KEY").orEmpty()
+    val supabaseAnonKey = resolveSecret(
+      "SUPABASE_ANON_KEY",
+      "SUPABASE_PUBLISHABLE_KEY",
+      "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY"
+    )
     val escapedSupabaseAnonKey = supabaseAnonKey.replace("\\", "\\\\").replace("\"", "\\\"")
     buildConfigField("String", "SUPABASE_ANON_KEY", "\"$escapedSupabaseAnonKey\"")
 
-    val supabaseStorageBucket = System.getenv("SUPABASE_STORAGE_BUCKET").orEmpty().ifBlank { "safiri-storage" }
+    val supabaseStorageBucket = resolveSecret("SUPABASE_STORAGE_BUCKET").ifBlank { "safiri-storage" }
     val escapedSupabaseBucket = supabaseStorageBucket.replace("\\", "\\\\").replace("\"", "\\\"")
     buildConfigField("String", "SUPABASE_STORAGE_BUCKET", "\"$escapedSupabaseBucket\"")
   }

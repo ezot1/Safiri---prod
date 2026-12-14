@@ -795,6 +795,26 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // --- TRANSIT REPORTS BACKUP ---
+
+    suspend fun saveTransitReportBackup(
+        reportId: String,
+        report: FirestoreTransitReport
+    ): Result<Unit> {
+        val path = "$COLLECTION_TRANSIT_REPORTS/$reportId"
+        return try {
+            db.collection(COLLECTION_TRANSIT_REPORTS).document(reportId)
+                .set(report.toCreateMap())
+                .awaitResult()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     companion object {
         private const val COLLECTION_DEVICE_TOKENS = "device_tokens"
         private const val COLLECTION_SUBSCRIPTIONS = "subscriptions"
@@ -807,6 +827,7 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         const val COLLECTION_ALERTS = "alerts"
         const val COLLECTION_INCIDENTS = "community_incidents"
         const val COLLECTION_FLEET_BUSES = "fleet_buses"
+        const val COLLECTION_TRANSIT_REPORTS = "transit_reports"
 
         private fun tokenDocumentId(token: String): String =
             MessageDigest.getInstance("SHA-256")

@@ -809,4 +809,84 @@ test("Notification channel preference and admin-only transport fee eligibility r
   );
 });
 
+test("Firebase Cloud storage: valid JPEG data-URI student photos and admin-only transit_reports backups", async () => {
+  const aliceDb = testEnv.authenticatedContext(PARENT_ALICE, {
+    email: "alice@safiri.co.ke",
+    email_verified: true,
+  }).firestore();
+  const driverDb = testEnv.authenticatedContext(DRIVER_ERICK).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_CHIEF).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("students").doc("st_photo_data_uri").set({
+      parentUid: PARENT_ALICE,
+      name: "Wanjiku Kamau",
+      initials: "WK",
+      parentName: "Alice Kamau",
+      parentEmail: "alice@safiri.co.ke",
+      parentPhone: "0712345678",
+      assignedBusPlate: "",
+      assignedDriverName: "",
+      pickupStop: "Kilimani Stop",
+      dropoffStop: "St. Mary's Academy",
+      status: "NOT_BOARDED",
+      photoUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAA==",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Non-JPEG data URI and oversized base64 payloads must be rejected
+  await assertFails(
+    aliceDb.collection("students").doc("st_photo_data_uri").update({
+      photoUrl: "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("students").doc("st_photo_data_uri").update({
+      photoUrl: "data:image/jpeg;base64," + "A".repeat(160000),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  const reportPayload = {
+    monthTag: "2026-12",
+    schoolName: "St. Mary's Academy",
+    studentCount: 12,
+    paidCount: 10,
+    driverCount: 3,
+    csvContent: "Student,Bus,Fee\nBrian Kamau,KDE 732X,PAID\n",
+    createdByUid: ADMIN_CHIEF,
+    updatedAt: serverTimestamp(),
+  };
+
+  // Admin can create, read, list, and delete transit_reports backups
+  await assertSucceeds(
+    adminDb.collection("transit_reports").doc("report_2026_12").set(reportPayload)
+  );
+  await assertSucceeds(
+    adminDb.collection("transit_reports").doc("report_2026_12").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("transit_reports").get()
+  );
+
+  // Parents and Drivers cannot read or write transit_reports backups
+  await assertFails(
+    aliceDb.collection("transit_reports").doc("report_2026_12").get()
+  );
+  await assertFails(
+    aliceDb.collection("transit_reports").doc("report_spoof").set({
+      ...reportPayload,
+      createdByUid: PARENT_ALICE,
+    })
+  );
+  await assertFails(
+    driverDb.collection("transit_reports").doc("report_2026_12").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("transit_reports").doc("report_2026_12").delete()
+  );
+});
 

@@ -253,3 +253,28 @@ data class FirestoreFleetBus(
         )
     }
 }
+
+@IgnoreExtraProperties
+data class FirestoreTransitReport(
+    @DocumentId val id: String = "",
+    val monthTag: String = "",
+    val schoolName: String = "",
+    val studentCount: Long = 0L,
+    val paidCount: Long = 0L,
+    val driverCount: Long = 0L,
+    val csvContent: String = "",
+    val createdByUid: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "monthTag" to monthTag,
+        "schoolName" to schoolName,
+        "studentCount" to studentCount,
+        "paidCount" to paidCount,
+        "driverCount" to driverCount,
+        "csvContent" to csvContent,
+        "createdByUid" to createdByUid,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+

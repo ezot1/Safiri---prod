@@ -53,13 +53,15 @@ class SupabaseStorageRepository(
         val endpoint = buildUploadEndpoint(baseUrl, bucket, cleanPath)
         val trimmedKey = anonKey.trim()
 
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(endpoint)
             .post(bytes.toRequestBody(contentType.toMediaType()))
             .header("apikey", trimmedKey)
-            .header("Authorization", "Bearer $trimmedKey")
             .header("x-upsert", if (upsert) "true" else "false")
-            .build()
+        if (isLegacyJwtKey(trimmedKey)) {
+            requestBuilder.header("Authorization", "Bearer $trimmedKey")
+        }
+        val request = requestBuilder.build()
 
         try {
             httpClient.newCall(request).execute().use { response ->
@@ -162,6 +164,14 @@ class SupabaseStorageRepository(
                 .build()
         }
 
+        fun isLegacyJwtKey(key: String): Boolean {
+            val trimmed = key.trim()
+            if (trimmed.startsWith("sb_publishable_", ignoreCase = true)) return false
+            if (trimmed.startsWith("sb_secret_", ignoreCase = true)) return false
+            val segments = trimmed.split(".")
+            return segments.size == 3 && segments.all { it.isNotBlank() }
+        }
+
         fun isValidConfiguration(baseUrl: String, anonKey: String, bucket: String): Boolean {
             val url = baseUrl.trim()
             val key = anonKey.trim()
@@ -170,6 +180,7 @@ class SupabaseStorageRepository(
             if (!url.startsWith("https://", ignoreCase = true)) return false
             if (url.contains("YOUR_PROJECT_REF", ignoreCase = true)) return false
             if (key.contains("YOUR_SUPABASE_ANON_KEY", ignoreCase = true)) return false
+            if (key.startsWith("sb_secret_", ignoreCase = true)) return false
             return true
         }
 

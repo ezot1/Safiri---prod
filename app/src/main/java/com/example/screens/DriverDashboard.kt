@@ -650,21 +650,13 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(student.avatarColor.copy(alpha = 0.15f))
-                                        .border(1.dp, student.avatarColor.copy(alpha = 0.5f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = student.initials,
-                                        color = student.avatarColor,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                }
+                                StudentAvatarImage(
+                                    photoUrl = student.photoUrl,
+                                    initials = student.initials,
+                                    accentColor = student.avatarColor,
+                                    contentDescription = "${student.name} Photo",
+                                    modifier = Modifier.size(40.dp)
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(

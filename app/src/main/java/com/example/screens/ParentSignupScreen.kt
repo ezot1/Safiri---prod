@@ -661,7 +661,7 @@ fun ParentSignupScreen(
                         Spacer(modifier = Modifier.height(20.dp))
 
                         Text(
-                            text = "STUDENT PHOTO (OPTIONAL — SUPABASE STORAGE)",
+                            text = "STUDENT PHOTO (OPTIONAL)",
                             color = TextTertiaryColor,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -713,7 +713,7 @@ fun ParentSignupScreen(
                                     text = if (viewModel.isSupabaseStorageConfigured) {
                                         "Backed up securely to Supabase Storage"
                                     } else {
-                                        "Stored locally until Supabase secrets are set"
+                                        "Backed up securely to Firebase Cloud"
                                     },
                                     color = TextSecondaryColor,
                                     fontSize = 11.sp

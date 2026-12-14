@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import coil.compose.AsyncImage
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -767,31 +766,15 @@ fun ParentMeTab(viewModel: AppViewModel) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(linkedChild.avatarColor.copy(alpha = 0.2f))
-                            .border(1.5.dp, linkedChild.avatarColor, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val photoUrl = linkedChild.photoUrl
-                        if (!photoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = photoUrl,
-                                contentDescription = "${linkedChild.name} Photo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = linkedChild.initials,
-                                color = linkedChild.avatarColor,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    StudentAvatarImage(
+                        photoUrl = linkedChild.photoUrl,
+                        initials = linkedChild.initials,
+                        accentColor = linkedChild.avatarColor,
+                        contentDescription = "${linkedChild.name} Photo",
+                        modifier = Modifier.size(56.dp),
+                        borderWidth = 1.5.dp,
+                        fontSize = 18.sp
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "STUDENT PROFILE & PHOTO",
@@ -810,13 +793,7 @@ fun ParentMeTab(viewModel: AppViewModel) {
                             text = buildString {
                                 append(linkedChild.assignedBusPlate.ifBlank { "Pending bus assignment" })
                                 append(" • ")
-                                append(
-                                    if (viewModel.isSupabaseStorageConfigured) {
-                                        "Supabase Storage linked"
-                                    } else {
-                                        "Add Supabase secrets to sync"
-                                    }
-                                )
+                                append(viewModel.cloudStorageProviderLabel)
                             },
                             color = TextSecondaryColor,
                             fontSize = 11.sp
@@ -840,7 +817,7 @@ fun ParentMeTab(viewModel: AppViewModel) {
                     if (isUploadingPhoto) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Uploading to Supabase...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Uploading photo...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     } else {
                         Icon(
                             imageVector = Icons.Filled.CloudUpload,

@@ -172,6 +172,10 @@
           "type": "string",
           "description": "Optional note from parent to driver."
         },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional student HTTPS URL or compressed JPEG data URI thumbnail."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -398,6 +402,47 @@
         }
       },
       "required": ["plate", "driverUid", "driverName", "studentCount", "occupancyCount", "capacity", "status", "speed", "lat", "lng", "updatedAt"]
+    },
+    "TransitReport": {
+      "title": "Monthly Transit Report Backup",
+      "description": "Admin-only CSV transit report backup stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "monthTag": {
+          "type": "string",
+          "description": "Report billing/attendance month (YYYY-MM)."
+        },
+        "schoolName": {
+          "type": "string",
+          "description": "School name for the report."
+        },
+        "studentCount": {
+          "type": "integer",
+          "description": "Total student count in report."
+        },
+        "paidCount": {
+          "type": "integer",
+          "description": "Count of students marked PAID."
+        },
+        "driverCount": {
+          "type": "integer",
+          "description": "Count of drivers in report."
+        },
+        "csvContent": {
+          "type": "string",
+          "description": "CSV payload."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned timestamp."
+        }
+      },
+      "required": ["monthTag", "schoolName", "studentCount", "paidCount", "driverCount", "csvContent", "createdByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -432,6 +477,10 @@
     "/fleet_buses/{busId}": {
       "schema": { "$ref": "#/entities/FleetBus" },
       "description": "Live fleet bus state and telemetry."
+    },
+    "/transit_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/TransitReport" },
+      "description": "Admin-only monthly CSV transit report backups."
     }
   }
 }
