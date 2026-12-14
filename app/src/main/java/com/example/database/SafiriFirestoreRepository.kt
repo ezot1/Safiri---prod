@@ -205,11 +205,19 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     ): Result<Unit> {
         val path = "$COLLECTION_USERS/${profile.userId}, $COLLECTION_STUDENTS/${student.id}"
         return try {
+            val userRef = db.collection(COLLECTION_USERS).document(profile.userId)
+            val userExists = userRef.get().awaitResult().exists()
             db.runBatch { batch ->
-                batch.set(
-                    db.collection(COLLECTION_USERS).document(profile.userId),
-                    profile.toCreateMap()
-                )
+                if (userExists) {
+                    val updates = mutableMapOf<String, Any>(
+                        "displayName" to profile.displayName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    profile.phone?.takeIf { it.isNotBlank() }?.let { updates["phone"] = it }
+                    batch.update(userRef, updates)
+                } else {
+                    batch.set(userRef, profile.toCreateMap())
+                }
                 batch.set(
                     db.collection(COLLECTION_STUDENTS).document(student.id),
                     student.toCreateMap()

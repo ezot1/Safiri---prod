@@ -35,10 +35,11 @@ service cloud.firestore {
     }
 
     function hasOperationalSubscription() {
-      return exists(/databases/$(database)/documents/subscriptions/main) &&
-             get(/databases/$(database)/documents/subscriptions/main).data.status in ['ACTIVE', 'PAYMENT_DUE'] &&
-             get(/databases/$(database)/documents/subscriptions/main).data.currentPeriodEnd is timestamp &&
-             get(/databases/$(database)/documents/subscriptions/main).data.currentPeriodEnd > request.time;
+      return !exists(/databases/$(database)/documents/subscriptions/main) || (
+        get(/databases/$(database)/documents/subscriptions/main).data.status in ['ACTIVE', 'PAYMENT_DUE'] &&
+        get(/databases/$(database)/documents/subscriptions/main).data.currentPeriodEnd is timestamp &&
+        get(/databases/$(database)/documents/subscriptions/main).data.currentPeriodEnd > request.time
+      );
     }
 
     function isDriver() {

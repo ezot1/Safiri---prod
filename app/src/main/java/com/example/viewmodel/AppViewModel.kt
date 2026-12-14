@@ -56,8 +56,8 @@ import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.functions.FirebaseFunctions
-import com.google.firebase.messaging.FirebaseMessaging
 import com.example.network.GeminiRepository
 import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.CancellationException
@@ -108,6 +108,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val isFirebaseAuthEnabled: Boolean
         get() = firebaseAuth != null
+
+    val googleSignedInEmail: String?
+        get() = firebaseAuth?.currentUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+
+    val googleSignedInName: String?
+        get() = firebaseAuth?.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
 
     private val firestore: FirebaseFirestore? by lazy {
         try {
@@ -563,6 +569,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private const val CHIEF_ADMIN_EMAIL = "info@veritasglobaladvisory.org"
         private const val PBKDF2_PREFIX = "pbkdf2:"
         private const val PBKDF2_ITERATIONS = 12000
 
@@ -1370,22 +1377,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun authErrorMessage(error: Exception): String =
-        when ((error as? FirebaseAuthException)?.errorCode) {
-            "ERROR_EMAIL_ALREADY_IN_USE", "EMAIL_ALREADY_IN_USE" ->
-                "An account with this email already exists."
-            "ERROR_INVALID_EMAIL", "INVALID_EMAIL" ->
-                "Please enter a valid email address."
-            "ERROR_WEAK_PASSWORD", "WEAK_PASSWORD" ->
-                "Password must be at least 8 characters."
-            "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL", "INVALID_LOGIN_CREDENTIALS" ->
-                "Invalid email or password."
-            "ERROR_USER_NOT_FOUND", "USER_NOT_FOUND" ->
-                "No account found for this email. Please register a Parent account."
-            "ERROR_USER_DISABLED", "USER_DISABLED" ->
-                "This account is disabled. Contact your school administrator."
-            else -> error.localizedMessage ?: "Authentication failed. Please try again."
+    private fun authErrorMessage(error: Exception): String {
+        val causes = generateSequence<Throwable>(error) { it.cause }.toList()
+        val authEx = causes.filterIsInstance<FirebaseAuthException>().firstOrNull()
+        val fsEx = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+        if (fsEx != null) {
+            return when (fsEx.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Cloud permission denied. Ensure your account is signed in with Google and Firestore rules are active."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "Cloud service temporarily unavailable. Check your connection and try again."
+                else -> fsEx.localizedMessage ?: "Database error occurred. Please try again."
+            }
         }
+        val code = authEx?.errorCode
+        val rawMsg = (authEx?.localizedMessage ?: error.localizedMessage).orEmpty()
+        return when {
+            code == "ERROR_EMAIL_ALREADY_IN_USE" || code == "EMAIL_ALREADY_IN_USE" ->
+                "An account with this email already exists."
+            code == "ERROR_INVALID_EMAIL" || code == "INVALID_EMAIL" ->
+                "Please enter a valid email address."
+            code == "ERROR_WEAK_PASSWORD" || code == "WEAK_PASSWORD" ->
+                "Password must be at least 8 characters."
+            code == "ERROR_WRONG_PASSWORD" || code == "ERROR_INVALID_CREDENTIAL" || code == "INVALID_LOGIN_CREDENTIALS" ->
+                "Invalid email or password."
+            code == "ERROR_USER_NOT_FOUND" || code == "USER_NOT_FOUND" ->
+                "No account found for this email. Please register a Parent account."
+            code == "ERROR_USER_DISABLED" || code == "USER_DISABLED" ->
+                "This account is disabled. Contact your school administrator."
+            code == "ERROR_OPERATION_NOT_ALLOWED" ||
+                code == "OPERATION_NOT_ALLOWED" ||
+                code == "ERROR_INTERNAL_ERROR" ||
+                code == "INTERNAL_ERROR" ||
+                rawMsg.contains("internal error", ignoreCase = true) ||
+                rawMsg.contains("operation is not allowed", ignoreCase = true) ->
+                "Please use Google Sign-In to register or sign in to your Safiri cloud account."
+            else -> rawMsg.ifBlank { "Authentication failed. Please try again." }
+        }
+    }
 
     // Sign in logic enforcing Firebase credentials, role separation, and fail-closed lookup
     fun signIn(email: String, passwordRaw: String = "", role: UserRole, onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
@@ -1599,41 +1628,63 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // New Google user: block self-assigning privileged Driver or Admin roles
-            if (selectedRole != UserRole.PARENT) {
+            // New Google user: allow verified Chief Admin email on Admin portal; otherwise restrict self-registration to Parent
+            val isVerifiedChiefAdmin = selectedRole == UserRole.ADMIN &&
+                email == CHIEF_ADMIN_EMAIL &&
+                firebaseUser.isEmailVerified
+
+            if (selectedRole != UserRole.PARENT && !isVerifiedChiefAdmin) {
                 GoogleAuthHelper.clearAndSignOut(getApplication())
                 onComplete(false, "Driver and School Administrator accounts must be provisioned by your school administrator.")
                 return@launch
             }
 
+            val assignedRole = if (isVerifiedChiefAdmin) UserRole.ADMIN else UserRole.PARENT
             val displayName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
                 ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
 
-            val newUser = UserEntity(
-                email = email,
-                name = displayName,
-                role = "PARENT",
-                provider = "google",
-                passwordHash = ""
-            )
-            userDao?.insertUser(newUser)
-
-            firestoreRepository?.createUserProfile(
+            val createResult = firestoreRepository?.createUserProfile(
                 FirestoreUserProfile(
                     id = firebaseUser.uid,
                     userId = firebaseUser.uid,
                     email = email,
                     displayName = displayName,
-                    role = "PARENT"
+                    role = assignedRole.name
                 )
             )
+            if (createResult?.isFailure == true) {
+                GoogleAuthHelper.clearAndSignOut(getApplication())
+                val failure = createResult.exceptionOrNull() as? Exception
+                onComplete(
+                    false,
+                    failure?.let { authErrorMessage(it) }
+                        ?: "Could not save your cloud profile. Please try again."
+                )
+                return@launch
+            }
+
+            val newUser = UserEntity(
+                email = email,
+                name = displayName,
+                role = assignedRole.name,
+                provider = "google",
+                passwordHash = ""
+            )
+            userDao?.insertUser(newUser)
 
             _currentUser.value = email
-            _currentRole.value = UserRole.PARENT
+            _currentRole.value = assignedRole
             _currentUserName.value = displayName
-            startFirestoreRealtimeSync(firebaseUser.uid, UserRole.PARENT)
+            startFirestoreRealtimeSync(firebaseUser.uid, assignedRole)
             recordSignInAttempt(email, success = true)
-            onComplete(true, if (isSignUpMode) "Parent account created with Google!" else "Signed in with Google!")
+            onComplete(
+                true,
+                when {
+                    assignedRole == UserRole.ADMIN -> "Signed in as School Administrator!"
+                    isSignUpMode -> "Parent account created with Google!"
+                    else -> "Signed in with Google!"
+                }
+            )
         }
     }
 
@@ -1724,8 +1775,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             stopDriverGpsTracking()
             stopFirestoreRealtimeSync()
-            val uid = firebaseAuth?.currentUser?.uid
-            if (uid != null) removeCurrentMessagingToken(uid)
             GoogleAuthHelper.clearAndSignOut(getApplication())
             _currentUser.value = null
             _currentRole.value = null
@@ -1755,7 +1804,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
                     stopDriverGpsTracking()
                     stopFirestoreRealtimeSync()
-                    removeCurrentMessagingToken(fbUser.uid)
 
                     val firestoreDeleteResult = firestoreRepository?.deleteUserAccountData(fbUser.uid)
                     if (firestoreDeleteResult?.isFailure == true) {
@@ -2183,16 +2231,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         photoUri: Uri? = null,
         onComplete: (Boolean, String) -> Unit
     ) {
-        val trimmedEmail = parentEmail.trim().lowercase()
+        val signedInFbUser = firebaseAuth?.currentUser
+        val effectiveEmail = signedInFbUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: parentEmail.trim().lowercase()
         val trimmedParentName = parentFullName.trim()
         val trimmedChildName = childFullName.trim()
 
         viewModelScope.launch {
             try {
-                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches() ||
+                val hasValidPasswordOrGoogle = signedInFbUser != null || parentPassword.length >= 8
+                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(effectiveEmail).matches() ||
                     trimmedParentName.length !in 2..100 ||
                     trimmedChildName.length !in 1..100 ||
-                    parentPassword.length < 8 ||
+                    !hasValidPasswordOrGoogle ||
                     parentPhone.trim().length !in 3..30 ||
                     pickupStop.trim().length !in 1..120 ||
                     schoolName.trim().length !in 1..120
@@ -2201,12 +2252,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                val rateLimitCheck = checkSignUpRateLimit(trimmedEmail)
+                val rateLimitCheck = checkSignUpRateLimit(effectiveEmail)
                 if (!rateLimitCheck.first) {
                     onComplete(false, rateLimitCheck.second)
                     return@launch
                 }
-                recordSignUpAttempt(trimmedEmail)
+                recordSignUpAttempt(effectiveEmail)
 
                 val initials = trimmedChildName.split(" ")
                     .take(2)
@@ -2230,7 +2281,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     initials = initials.ifBlank { "ST" },
                     avatarColor = DefaultAccentBlue,
                     parentName = trimmedParentName,
-                    parentEmail = trimmedEmail,
+                    parentEmail = effectiveEmail,
                     parentPhone = parentPhone.trim(),
                     assignedBusPlate = assignedBus,
                     assignedDriverName = if (isLocalDemo) "Erick Mwangi" else "",
@@ -2250,29 +2301,53 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         onComplete(false, "Local demo account storage is unavailable.")
                         return@launch
                     }
-                    if (dao.getUserByEmail(trimmedEmail) != null) {
+                    if (dao.getUserByEmail(effectiveEmail) != null) {
                         onComplete(false, "Account with this email already exists.")
                         return@launch
                     }
                     dao.insertUser(
                         UserEntity(
-                            email = trimmedEmail,
+                            email = effectiveEmail,
                             name = trimmedParentName,
                             role = "PARENT",
                             provider = "email",
                             passwordHash = hashPasswordSalted(parentPassword)
                         )
                     )
-                } else {
-                    val firebaseUser = createFirebaseEmailAccount(
-                        name = trimmedParentName,
-                        email = trimmedEmail,
-                        password = parentPassword,
-                        phone = parentPhone.trim(),
-                        student = newStudent.toFirestoreStudent(parentUid = "")
+                } else if (signedInFbUser != null) {
+                    val repo = firestoreRepository
+                        ?: throw IllegalStateException("Firestore is unavailable.")
+                    val userId = signedInFbUser.uid
+                    val profile = FirestoreUserProfile(
+                        id = userId,
+                        userId = userId,
+                        email = effectiveEmail,
+                        displayName = trimmedParentName,
+                        role = "PARENT",
+                        phone = parentPhone.trim()
                     )
-                    firebaseUid = firebaseUser.uid
-                    cacheFirebaseEmailUser(trimmedEmail, trimmedParentName, UserRole.PARENT)
+                    repo.createParentRegistration(
+                        profile,
+                        newStudent.toFirestoreStudent(parentUid = userId)
+                    ).getOrThrow()
+                    firebaseUid = userId
+                    runCatching {
+                        userDao?.insertUser(
+                            UserEntity(
+                                email = effectiveEmail,
+                                name = trimmedParentName,
+                                role = "PARENT",
+                                provider = "google",
+                                passwordHash = ""
+                            )
+                        )
+                    }
+                } else {
+                    onComplete(
+                        false,
+                        "Please verify your Google account in Step 1 before completing registration."
+                    )
+                    return@launch
                 }
 
                 var finalStudent = newStudent
@@ -2308,12 +2383,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                _currentUser.value = trimmedEmail
+                _currentUser.value = effectiveEmail
                 _currentRole.value = UserRole.PARENT
                 _currentUserName.value = trimmedParentName
+                _currentUserPhone.value = parentPhone.trim()
                 _students.value = _students.value + finalStudent
                 _parentStudentLinks.value = _parentStudentLinks.value + ParentStudentLink(
-                    parentId = trimmedEmail,
+                    parentId = effectiveEmail,
                     studentId = newStudentId,
                     relationship = "parent",
                     isPrimary = true
@@ -3305,7 +3381,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val repo = firestoreRepository ?: return
         if (firebaseAuth?.currentUser == null) return
         activeFirestoreSyncKey = syncKey
-        syncCurrentMessagingToken(uid, repo)
 
         firestoreSyncJobs += repo.observeSubscription()
             .onEach(::updateSubscriptionState)
@@ -3427,6 +3502,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             .launchIn(viewModelScope)
 
+        var seededInitialAlerts = false
+        val notifiedAlertIds = mutableSetOf<String>()
         firestoreSyncJobs += repo.observeActiveAlerts()
             .onEach { remoteAlerts ->
                 val mapped = remoteAlerts.map { a ->
@@ -3438,6 +3515,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         severity = runCatching { AlertSeverity.valueOf(a.severity) }.getOrDefault(AlertSeverity.INFO),
                         status = a.status
                     )
+                }
+                if (!seededInitialAlerts) {
+                    seededInitialAlerts = true
+                    mapped.forEach { notifiedAlertIds.add(it.id) }
+                } else {
+                    mapped.filter { it.status == "Ongoing" && notifiedAlertIds.add(it.id) }
+                        .forEach { alert ->
+                            val channelId = if (alert.severity == AlertSeverity.DANGER) {
+                                SafiriNotificationManager.CHANNEL_EMERGENCY
+                            } else {
+                                SafiriNotificationManager.CHANNEL_BOARDING
+                            }
+                            SafiriNotificationManager.sendNotification(
+                                context = getApplication(),
+                                channelId = channelId,
+                                notificationId = alert.id.hashCode(),
+                                title = alert.title,
+                                body = alert.detail
+                            )
+                        }
                 }
                 val remoteIds = mapped.map { it.id }.toSet()
                 _activeAlerts.value = if (BuildConfig.DEBUG) {
@@ -3682,42 +3779,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (derivedEvents.isNotEmpty() && _journeyEvents.value.isEmpty()) {
             _journeyEvents.value = derivedEvents
-        }
-    }
-
-    private fun syncCurrentMessagingToken(uid: String, repository: SafiriFirestoreRepository) {
-        viewModelScope.launch {
-            try {
-                val token = FirebaseMessaging.getInstance().token.await()
-                repository.saveDeviceMessagingToken(uid, token).onFailure { error ->
-                    Log.e("AppViewModel", "Could not register the FCM device token", error)
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.w("AppViewModel", "Could not retrieve the FCM device token", error)
-            }
-        }
-    }
-
-    private suspend fun removeCurrentMessagingToken(uid: String) {
-        val repository = firestoreRepository ?: return
-        try {
-            val result = withTimeoutOrNull(3_000L) {
-                val token = FirebaseMessaging.getInstance().token.await()
-                repository.removeDeviceMessagingToken(uid, token)
-            }
-            if (result == null) {
-                Log.w("AppViewModel", "Timed out while removing the signed-out FCM device token")
-            } else {
-                result.onFailure { error ->
-                    Log.e("AppViewModel", "Could not remove the signed-out FCM device token", error)
-                }
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.w("AppViewModel", "Could not remove the signed-out FCM device token", error)
         }
     }
 

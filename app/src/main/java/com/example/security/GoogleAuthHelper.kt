@@ -183,7 +183,7 @@ object GoogleAuthHelper {
                 )
             } catch (e: NoCredentialException) {
                 Log.w(TAG, "No Google credentials found on device", e)
-                onAuthError("No Google account found on this device. Add a Google account or use Email Sign Up.")
+                onAuthError("No Google account found on this device. Add a Google account in Android Settings to continue.")
             } catch (e: GetCredentialException) {
                 Log.e(TAG, "Credential Manager error", e)
                 onAuthError(e.errorMessage?.toString() ?: "Google Sign-In failed. Please try email sign up.")

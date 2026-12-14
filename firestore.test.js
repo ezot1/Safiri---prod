@@ -227,6 +227,38 @@ test("Inactive subscriptions gate fleet data but leave admin billing readable", 
   );
 });
 
+test("Unseeded subscriptions/main allows freshly provisioned parent onboarding until deactivated", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc("main").delete();
+  });
+
+  const aliceDb = testEnv.authenticatedContext(PARENT_ALICE, {
+    email: "alice@safiri.co.ke",
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("students").where("parentUid", "==", PARENT_ALICE).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("students").doc("st_fresh_db").set({
+      parentUid: PARENT_ALICE,
+      name: "Brian Kamau",
+      initials: "BK",
+      parentName: "Alice Kamau",
+      parentEmail: "alice@safiri.co.ke",
+      parentPhone: "0712345678",
+      assignedBusPlate: "",
+      assignedDriverName: "",
+      pickupStop: "Kilimani Stop",
+      dropoffStop: "St. Mary's Academy",
+      status: "NOT_BOARDED",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 test("Parent can atomically register a profile and child before bus assignment", async () => {
   const aliceDb = testEnv.authenticatedContext(PARENT_ALICE, {
     email: "alice@safiri.co.ke",

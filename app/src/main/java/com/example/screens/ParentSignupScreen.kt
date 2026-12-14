@@ -26,15 +26,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
+import com.example.security.GoogleAuthHelper
 import com.example.ui.theme.*
 import com.example.viewmodel.AppViewModel
 
@@ -48,6 +50,10 @@ fun ParentSignupScreen(
     initialEmail: String = "",
     initialPassword: String = ""
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     var step by remember { mutableIntStateOf(1) }
 
     BackHandler {
@@ -58,10 +64,17 @@ fun ParentSignupScreen(
         }
     }
 
-    // Form states
-    var fullName by remember { mutableStateOf(initialFullName) }
-    var email by remember { mutableStateOf(initialEmail) }
-    var password by remember { mutableStateOf(initialPassword) }
+    // Form states (seeded from Google session if already signed in)
+    val initialGoogleEmail = remember { viewModel.googleSignedInEmail.orEmpty() }
+    val initialGoogleName = remember { viewModel.googleSignedInName.orEmpty() }
+    var fullName by remember {
+        mutableStateOf(initialFullName.ifBlank { initialGoogleName })
+    }
+    var email by remember {
+        mutableStateOf(initialEmail.ifBlank { initialGoogleEmail })
+    }
+    var verifiedGoogleEmail by remember { mutableStateOf(initialGoogleEmail) }
+    var isVerifyingGoogle by remember { mutableStateOf(false) }
     var phone by remember { mutableStateOf("+254 ") }
     var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -248,7 +261,7 @@ fun ParentSignupScreen(
 
             // --- STEP CONTENT ---
             when (step) {
-                // ==================== STEP 1: ACCOUNT DETAILS ====================
+                // ==================== STEP 1: ACCOUNT DETAILS (GOOGLE AUTH) ====================
                 1 -> {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
@@ -258,11 +271,105 @@ fun ParentSignupScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Step 1 of 3 — Account & contact information",
+                            text = "Step 1 of 3 — Verify with Google & add contact details",
                             color = TextSecondaryColor,
                             fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
+                            modifier = Modifier.padding(top = 4.dp, bottom = 20.dp)
                         )
+
+                        // Google Account Verification Card
+                        Text(
+                            text = "GOOGLE ACCOUNT",
+                            color = TextTertiaryColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (verifiedGoogleEmail.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GreenAccent.copy(alpha = 0.12f))
+                                    .border(1.dp, GreenAccent, RoundedCornerShape(12.dp))
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VerifiedUser,
+                                    contentDescription = "Google Verified",
+                                    tint = GreenAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Google Account Linked",
+                                        color = GreenAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = verifiedGoogleEmail,
+                                        color = TextPrimaryColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    errorMessage = null
+                                    isVerifyingGoogle = true
+                                    GoogleAuthHelper.onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = { fbUser ->
+                                            isVerifyingGoogle = false
+                                            val resolvedEmail = fbUser.email?.trim()?.lowercase().orEmpty()
+                                            verifiedGoogleEmail = resolvedEmail
+                                            if (resolvedEmail.isNotBlank()) email = resolvedEmail
+                                            if (fullName.isBlank() && !fbUser.displayName.isNullOrBlank()) {
+                                                fullName = fbUser.displayName.orEmpty()
+                                            }
+                                        },
+                                        onAuthError = { err ->
+                                            isVerifyingGoogle = false
+                                            errorMessage = err
+                                        },
+                                        scope = coroutineScope,
+                                        onAuthCancelled = {
+                                            isVerifyingGoogle = false
+                                        }
+                                    )
+                                },
+                                enabled = !isVerifyingGoogle,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = SurfaceColor,
+                                    contentColor = TextPrimaryColor
+                                ),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, AccentBlue),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("parent_signup_google_button")
+                            ) {
+                                if (isVerifyingGoogle) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("Connecting to Google...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text("G", color = AccentBlue, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("Verify Google Account", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
 
                         // Full Name
                         Text(
@@ -290,69 +397,6 @@ fun ParentSignupScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("parent_fullname_input")
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Email
-                        Text(
-                            text = "EMAIL ADDRESS",
-                            color = TextTertiaryColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it },
-                            placeholder = { Text("e.g. sarah@safiri.co.ke", color = TextTertiaryColor) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = AccentBlue,
-                                unfocusedBorderColor = BorderColor,
-                                focusedContainerColor = SurfaceColor,
-                                unfocusedContainerColor = SurfaceColor,
-                                focusedTextColor = TextPrimaryColor,
-                                unfocusedTextColor = TextPrimaryColor
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("parent_email_input")
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Password
-                        Text(
-                            text = "PASSWORD (MIN 8 CHARACTERS)",
-                            color = TextTertiaryColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it },
-                            visualTransformation = PasswordVisualTransformation(),
-                            placeholder = { Text("••••••••", color = TextTertiaryColor) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = AccentBlue,
-                                unfocusedBorderColor = BorderColor,
-                                focusedContainerColor = SurfaceColor,
-                                unfocusedContainerColor = SurfaceColor,
-                                focusedTextColor = TextPrimaryColor,
-                                unfocusedTextColor = TextPrimaryColor
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("parent_password_input")
                         )
 
                         Spacer(modifier = Modifier.height(16.dp))
@@ -390,19 +434,39 @@ fun ParentSignupScreen(
 
                         Button(
                             onClick = {
-                                if (fullName.trim().isEmpty()) {
+                                if (fullName.trim().length < 2) {
                                     errorMessage = "Please enter your full name."
-                                } else if (!email.contains("@") || email.trim().isEmpty()) {
-                                    errorMessage = "Please enter a valid email address."
-                                } else if (password.length < 8) {
-                                    errorMessage = "Password must be at least 8 characters long."
                                 } else if (phone.trim().length < 9) {
                                     errorMessage = "Please enter a valid Kenyan phone number."
+                                } else if (verifiedGoogleEmail.isBlank()) {
+                                    errorMessage = null
+                                    isVerifyingGoogle = true
+                                    GoogleAuthHelper.onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = { fbUser ->
+                                            isVerifyingGoogle = false
+                                            val resolvedEmail = fbUser.email?.trim()?.lowercase().orEmpty()
+                                            verifiedGoogleEmail = resolvedEmail
+                                            if (resolvedEmail.isNotBlank()) email = resolvedEmail
+                                            step = 2
+                                        },
+                                        onAuthError = { err ->
+                                            isVerifyingGoogle = false
+                                            errorMessage = err
+                                        },
+                                        scope = coroutineScope,
+                                        onAuthCancelled = {
+                                            isVerifyingGoogle = false
+                                            errorMessage = "Select a Google account to continue registration."
+                                        }
+                                    )
                                 } else {
                                     errorMessage = null
                                     step = 2
                                 }
                             },
+                            enabled = !isVerifyingGoogle,
                             colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -411,7 +475,7 @@ fun ParentSignupScreen(
                                 .testTag("step1_continue_button")
                         ) {
                             Text(
-                                text = "Continue to Child Details →",
+                                text = if (verifiedGoogleEmail.isBlank()) "Verify with Google & Continue →" else "Continue to Child Details →",
                                 color = BackgroundColor,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
@@ -873,8 +937,8 @@ fun ParentSignupScreen(
                                 errorMessage = null
                                 viewModel.registerParentWithChild(
                                     parentFullName = fullName,
-                                    parentEmail = email,
-                                    parentPassword = password,
+                                    parentEmail = email.ifBlank { verifiedGoogleEmail },
+                                    parentPassword = "",
                                     parentPhone = phone,
                                     childFullName = childName,
                                     childGrade = childGrade,

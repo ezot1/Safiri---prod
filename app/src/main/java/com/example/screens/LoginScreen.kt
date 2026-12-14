@@ -47,7 +47,6 @@ fun LoginScreen(
     var isSignUpMode by remember { mutableStateOf(false) }
     var showParentSignupWizard by remember { mutableStateOf(false) }
     var selectedRole by remember { mutableStateOf(UserRole.PARENT) }
-    var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var isGoogleSigningIn by remember { mutableStateOf(false) }
@@ -58,7 +57,6 @@ fun LoginScreen(
             viewModel = viewModel,
             onBackToLogin = { showParentSignupWizard = false },
             modifier = modifier,
-            initialFullName = fullName,
             initialEmail = email,
             initialPassword = password
         )
@@ -92,7 +90,6 @@ fun LoginScreen(
     LaunchedEffect(selectedRole, isSignUpMode) {
         errorMessage = null
         if (isSignUpMode) {
-            fullName = ""
             email = ""
             password = ""
         }
@@ -352,173 +349,7 @@ fun LoginScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // --- FULL NAME (Only shown in Sign Up Mode) ---
-        if (isSignUpMode) {
-            Text(
-                text = "FULL NAME",
-                color = TextTertiaryColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Start
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            TextField(
-                value = fullName,
-                onValueChange = { fullName = it },
-                placeholder = { Text("e.g. Ezra Ochieng", color = TextTertiaryColor) },
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = SurfaceColor,
-                    unfocusedContainerColor = SurfaceColor,
-                    disabledContainerColor = SurfaceColor,
-                    focusedTextColor = TextPrimaryColor,
-                    unfocusedTextColor = TextPrimaryColor,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
-                    .testTag("fullname_input"),
-                singleLine = true
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        // Input Fields with elegant dark styling
-        Text(
-            text = "EMAIL ADDRESS",
-            color = TextTertiaryColor,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Start
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        TextField(
-            value = email,
-            onValueChange = { email = it },
-            placeholder = { Text("email@safiri.co.ke", color = TextTertiaryColor) },
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = SurfaceColor,
-                unfocusedContainerColor = SurfaceColor,
-                disabledContainerColor = SurfaceColor,
-                focusedTextColor = TextPrimaryColor,
-                unfocusedTextColor = TextPrimaryColor,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
-                .testTag("email_input"),
-            singleLine = true
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "PASSWORD",
-            color = TextTertiaryColor,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Start
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        TextField(
-            value = password,
-            onValueChange = { password = it },
-            visualTransformation = PasswordVisualTransformation(),
-            placeholder = { Text("••••••••", color = TextTertiaryColor) },
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = SurfaceColor,
-                unfocusedContainerColor = SurfaceColor,
-                disabledContainerColor = SurfaceColor,
-                focusedTextColor = TextPrimaryColor,
-                unfocusedTextColor = TextPrimaryColor,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
-                .testTag("password_input"),
-            singleLine = true
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Submit Button (Sign In / Sign Up)
-        Button(
-            onClick = {
-                if (isSignUpMode) {
-                    if (selectedRole == UserRole.PARENT) {
-                        showParentSignupWizard = true
-                    } else {
-                        if (fullName.trim().isEmpty() || email.trim().isEmpty() || password.trim().isEmpty()) {
-                            errorMessage = "Please fill in all fields."
-                        } else {
-                            viewModel.signUp(fullName, email, selectedRole, "email", password) { success, message ->
-                                if (!success) errorMessage = message
-                            }
-                        }
-                    }
-                } else {
-                    if (email.trim().isEmpty() || password.trim().isEmpty()) {
-                        errorMessage = "Please fill in all fields."
-                    } else {
-                        viewModel.signIn(email, password, selectedRole) { success, message ->
-                            if (!success) errorMessage = message
-                        }
-                    }
-                }
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .testTag("submit_button"),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(
-                text = if (isSignUpMode) {
-                    if (selectedRole == UserRole.PARENT) "Start 3-Step Parent Sign Up →" else "Create Safiri Account"
-                } else "Sign In to Safiri",
-                color = BackgroundColor,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // --- DIVIDER OR ---
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HorizontalDivider(modifier = Modifier.weight(1f), color = BorderColor)
-            Text(
-                text = "OR",
-                color = TextTertiaryColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-            HorizontalDivider(modifier = Modifier.weight(1f), color = BorderColor)
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // --- GOOGLE AUTHENTICATION BUTTON (Jetpack Credential Manager) ---
+        // --- GOOGLE AUTHENTICATION BUTTON (Primary Cloud Sign-In / Sign-Up via Credential Manager) ---
         OutlinedButton(
             onClick = {
                 if (isSignUpMode && selectedRole != UserRole.PARENT) {
@@ -553,10 +384,10 @@ fun LoginScreen(
             },
             enabled = !isGoogleSigningIn,
             colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = SurfaceColor,
-                contentColor = TextPrimaryColor
+                containerColor = AccentBlue,
+                contentColor = BackgroundColor
             ),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor),
+            border = androidx.compose.foundation.BorderStroke(1.dp, AccentBlue),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
@@ -570,17 +401,159 @@ fun LoginScreen(
             ) {
                 Text(
                     text = "G",
-                    color = AccentBlue,
+                    color = BackgroundColor,
                     fontWeight = FontWeight.Black,
                     fontSize = 20.sp,
                     modifier = Modifier.padding(end = 12.dp)
                 )
                 Text(
                     text = if (isSignUpMode) "Sign Up with Google" else "Sign In with Google",
+                    color = BackgroundColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (isSignUpMode) {
+            // 3-Step Parent & Child Registration Wizard (authenticates via Google in Step 1)
+            OutlinedButton(
+                onClick = { showParentSignupWizard = true },
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = SurfaceColor,
+                    contentColor = TextPrimaryColor
+                ),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .testTag("submit_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    text = "Start 3-Step Parent & Child Setup →",
                     color = TextPrimaryColor,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        } else {
+            var showEmailSignIn by remember { mutableStateOf(false) }
+
+            TextButton(
+                onClick = { showEmailSignIn = !showEmailSignIn },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (showEmailSignIn) "Hide Email Sign-In" else "Have an email/password account? Sign in here",
+                    color = TextSecondaryColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (showEmailSignIn) {
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "EMAIL ADDRESS",
+                    color = TextTertiaryColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Start
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                TextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    placeholder = { Text("email@safiri.co.ke", color = TextTertiaryColor) },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = SurfaceColor,
+                        unfocusedContainerColor = SurfaceColor,
+                        disabledContainerColor = SurfaceColor,
+                        focusedTextColor = TextPrimaryColor,
+                        unfocusedTextColor = TextPrimaryColor,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
+                        .testTag("email_input"),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text(
+                    text = "PASSWORD",
+                    color = TextTertiaryColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Start
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                TextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    visualTransformation = PasswordVisualTransformation(),
+                    placeholder = { Text("••••••••", color = TextTertiaryColor) },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = SurfaceColor,
+                        unfocusedContainerColor = SurfaceColor,
+                        disabledContainerColor = SurfaceColor,
+                        focusedTextColor = TextPrimaryColor,
+                        unfocusedTextColor = TextPrimaryColor,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
+                        .testTag("password_input"),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        if (email.trim().isEmpty() || password.trim().isEmpty()) {
+                            errorMessage = "Please fill in all fields."
+                        } else {
+                            viewModel.signIn(email, password, selectedRole) { success, message ->
+                                if (!success) errorMessage = message
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = SurfaceColor,
+                        contentColor = TextPrimaryColor
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .testTag("submit_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "Sign In with Email",
+                        color = TextPrimaryColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
