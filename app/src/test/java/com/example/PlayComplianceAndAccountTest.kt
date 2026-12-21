@@ -124,7 +124,9 @@ class PlayComplianceAndAccountTest {
         val store = SafiriPreferencesStore(app)
         store.saveThemeMode(AppThemeMode.LIGHT)
 
-        val viewModel = AppViewModel(app)
+        // Robolectric has no live credential provider to complete the sign-out request.
+        var credentialsCleared = false
+        val viewModel = AppViewModel(app, clearCredentials = { credentialsCleared = true })
         ShadowLooper.idleMainLooper()
 
         if (BuildConfig.DEBUG) {
@@ -137,6 +139,7 @@ class PlayComplianceAndAccountTest {
                 ShadowLooper.idleMainLooper()
                 signInWait++
             }
+            assertEquals(testEmail, viewModel.currentUser.value)
         }
 
         val deleteLatch = CountDownLatch(1)
@@ -154,6 +157,7 @@ class PlayComplianceAndAccountTest {
 
         assertTrue("Expected deleteCurrentAccount callback", deleteLatch.count == 0L)
         assertTrue(deletedOk)
+        assertTrue("Expected credential cleanup", credentialsCleared)
         assertNull(viewModel.currentUser.value)
         assertNull(viewModel.currentRole.value)
         assertEquals("User", viewModel.currentUserName.value)
