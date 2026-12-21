@@ -83,7 +83,14 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.sin
 import kotlin.math.cos
 
-class AppViewModel(application: Application) : AndroidViewModel(application) {
+class AppViewModel internal constructor(
+    application: Application,
+    private val clearCredentials: suspend () -> Unit
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, {
+        GoogleAuthHelper.clearAndSignOut(application)
+    })
+
 
     private val userDao by lazy {
         try {
@@ -1564,14 +1571,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val email = firebaseUser.email?.trim()?.lowercase()
             if (email.isNullOrBlank()) {
-                GoogleAuthHelper.clearAndSignOut(getApplication())
+                clearCredentials()
                 onComplete(false, "Google account did not return an email address.")
                 return@launch
             }
 
             val limitCheck = checkSignInRateLimit(email)
             if (!limitCheck.first) {
-                GoogleAuthHelper.clearAndSignOut(getApplication())
+                clearCredentials()
                 onComplete(false, limitCheck.second)
                 return@launch
             }
@@ -1589,7 +1596,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     else -> UserRole.PARENT
                 }
                 if (registeredRole != selectedRole) {
-                    GoogleAuthHelper.clearAndSignOut(getApplication())
+                    clearCredentials()
                     val expectedPortal = when (registeredRole) {
                         UserRole.PARENT -> "Parent"
                         UserRole.DRIVER -> "Driver"
@@ -1634,7 +1641,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 firebaseUser.isEmailVerified
 
             if (selectedRole != UserRole.PARENT && !isVerifiedChiefAdmin) {
-                GoogleAuthHelper.clearAndSignOut(getApplication())
+                clearCredentials()
                 onComplete(false, "Driver and School Administrator accounts must be provisioned by your school administrator.")
                 return@launch
             }
@@ -1653,7 +1660,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             if (createResult?.isFailure == true) {
-                GoogleAuthHelper.clearAndSignOut(getApplication())
+                clearCredentials()
                 val failure = createResult.exceptionOrNull() as? Exception
                 onComplete(
                     false,
@@ -1775,7 +1782,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             stopDriverGpsTracking()
             stopFirestoreRealtimeSync()
-            GoogleAuthHelper.clearAndSignOut(getApplication())
+            clearCredentials()
             _currentUser.value = null
             _currentRole.value = null
             _currentUserName.value = "User"
@@ -1822,7 +1829,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     runCatching { userDao?.deleteUserByEmail(email) }
                 }
                 runCatching { preferencesStore.clearAll() }
-                GoogleAuthHelper.clearAndSignOut(getApplication())
+                clearCredentials()
 
                 _currentUser.value = null
                 _currentRole.value = null

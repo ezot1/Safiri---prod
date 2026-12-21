@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -123,7 +124,9 @@ class PlayComplianceAndAccountTest {
         val store = SafiriPreferencesStore(app)
         store.saveThemeMode(AppThemeMode.LIGHT)
 
-        val viewModel = AppViewModel(app)
+        // Robolectric has no live credential provider to complete the sign-out request.
+        var credentialsCleared = false
+        val viewModel = AppViewModel(app, clearCredentials = { credentialsCleared = true })
         ShadowLooper.idleMainLooper()
 
         if (BuildConfig.DEBUG) {
@@ -136,6 +139,7 @@ class PlayComplianceAndAccountTest {
                 ShadowLooper.idleMainLooper()
                 signInWait++
             }
+            assertEquals(testEmail, viewModel.currentUser.value)
         }
 
         val deleteLatch = CountDownLatch(1)
@@ -153,6 +157,7 @@ class PlayComplianceAndAccountTest {
 
         assertTrue("Expected deleteCurrentAccount callback", deleteLatch.count == 0L)
         assertTrue(deletedOk)
+        assertTrue("Expected credential cleanup", credentialsCleared)
         assertNull(viewModel.currentUser.value)
         assertNull(viewModel.currentRole.value)
         assertEquals("User", viewModel.currentUserName.value)
@@ -241,8 +246,9 @@ class PlayComplianceAndAccountTest {
         composeTestRule.onNodeWithTag("admin_sync_supabase_button")
             .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithTag("admin_fee_filter_paid")
-            .performScrollTo()
-            .assertIsDisplayed()
+        val paidFilter = composeTestRule.onNodeWithTag("admin_fee_filter_paid")
+        // Scroll the fleet page to the horizontal filter row before scrolling within it.
+        paidFilter.onParent().performScrollTo()
+        paidFilter.performScrollTo().assertIsDisplayed()
     }
 }

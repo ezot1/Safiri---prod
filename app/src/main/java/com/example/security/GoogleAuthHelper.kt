@@ -12,7 +12,6 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.gms.tasks.Task
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -33,6 +32,13 @@ import kotlin.coroutines.resumeWithException
 object GoogleAuthHelper {
 
     private const val TAG = "Auth"
+
+    // Google Services generates this resource only when a web OAuth client is configured.
+    private fun Context.googleWebClientId(): String? {
+        val id = resources.getIdentifier("default_web_client_id", "string", packageName)
+        if (id == 0) return null
+        return getString(id).trim().takeIf { it.isNotEmpty() }
+    }
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {
         is Activity -> this
@@ -73,9 +79,8 @@ object GoogleAuthHelper {
             return
         }
 
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = context.googleWebClientId()
+        if (clientId == null) {
             onUnauthenticated()
             return
         }
@@ -126,10 +131,9 @@ object GoogleAuthHelper {
         scope: CoroutineScope,
         onAuthCancelled: () -> Unit = {}
     ) {
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
+        val clientId = context.googleWebClientId()
+        if (clientId == null) {
+            onAuthError("Google Sign-In is unavailable in this build. Please use email instead.")
             return
         }
 
