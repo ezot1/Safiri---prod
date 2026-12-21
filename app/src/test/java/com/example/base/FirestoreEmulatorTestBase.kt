@@ -11,11 +11,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.URL
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -98,6 +99,16 @@ abstract class FirestoreEmulatorTestBase {
         false
     }
 
+    private fun seedDocument(endpoint: String, payload: String) {
+        val request = Request.Builder().url(endpoint)
+            .header("Authorization", "Bearer owner")
+            .patch(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+        OkHttpClient.Builder().followRedirects(false).build().newCall(request).execute().use {
+            check(it.isSuccessful) { "Emulator seed failed with HTTP ${it.code}" }
+        }
+    }
+
     protected fun seedOperationalSubscription() {
         val periodEnd = Instant.now().plusSeconds(30L * 24L * 3600L).toString()
         val nowIso = Instant.now().minusSeconds(5L).toString()
@@ -114,20 +125,7 @@ abstract class FirestoreEmulatorTestBase {
               }
             }
         """.trimIndent()
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "PATCH"
-            setRequestProperty("Authorization", "Bearer owner")
-            setRequestProperty("Content-Type", "application/json")
-            connectTimeout = 2000
-            readTimeout = 2000
-            doOutput = true
-        }
-        try {
-            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload) }
-            connection.responseCode
-        } finally {
-            connection.disconnect()
-        }
+        seedDocument(endpoint, payload)
     }
 
     protected fun seedStudentWithAssignedBus(
@@ -158,20 +156,7 @@ abstract class FirestoreEmulatorTestBase {
               }
             }
         """.trimIndent()
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "PATCH"
-            setRequestProperty("Authorization", "Bearer owner")
-            setRequestProperty("Content-Type", "application/json")
-            connectTimeout = 2000
-            readTimeout = 2000
-            doOutput = true
-        }
-        try {
-            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload) }
-            connection.responseCode
-        } finally {
-            connection.disconnect()
-        }
+        seedDocument(endpoint, payload)
     }
 
     protected suspend fun <T> Task<T>.awaitEmulator(): T = suspendCancellableCoroutine { cont ->
@@ -206,8 +191,14 @@ abstract class FirestoreEmulatorTestBase {
 
     private companion object {
         const val EMULATOR_HOST = "127.0.0.1"
-        const val FIRESTORE_PORT = 8085
-        const val AUTH_PORT = 9099
+        val FIRESTORE_PORT = emulatorPort("FIRESTORE_EMULATOR_HOST", 8085)
+        val AUTH_PORT = emulatorPort("FIREBASE_AUTH_EMULATOR_HOST", 9099)
+
+        private fun emulatorPort(variable: String, fallback: Int): Int {
+            val address = System.getenv(variable) ?: return fallback
+            require(address.substringBeforeLast(":") in setOf(EMULATOR_HOST, "localhost"))
+            return address.substringAfterLast(":").toInt()
+        }
         const val PROJECT_ID = "demo-no-project"
         const val DEFAULT_PASSWORD = "password123"
         const val AUTH_TIMEOUT_MS = 5000L

@@ -51,8 +51,7 @@ test("formatTransitBridgeMessage formats boarding and bus alert templates cleanl
     alertTitle: "Heavy Rain Delay",
     detail: "Expect 10 minute delay on Ngong Rd.",
   });
-  assert.match(alert, /Safiri Alert \(KDE 732X\)/);
-  assert.match(alert, /Heavy Rain Delay/);
+  assert.equal(alert, "Safiri bus alert: Open Safiri for details.");
 });
 
 test("dispatchParentChannelBridge sends webhook requests for ALL and skips unconfigured webhooks", async () => {
@@ -88,6 +87,10 @@ test("dispatchParentChannelBridge sends webhook requests for ALL and skips uncon
   assert.equal(delivered.sms.delivered, true);
   assert.equal(delivered.whatsapp.delivered, true);
   assert.equal(calls.length, 2);
+  for (const { options } of calls) {
+    assert.equal(options.redirect, "error");
+    assert.ok(options.signal instanceof AbortSignal);
+  }
   assert.equal(calls[0].url, "https://bridge.example.org/sms");
   assert.equal(calls[1].url, "https://bridge.example.org/whatsapp");
 
@@ -101,4 +104,22 @@ test("dispatchParentChannelBridge sends webhook requests for ALL and skips uncon
   });
   assert.equal(skipped.whatsapp.skipped, true);
   assert.equal(calls.length, 2);
+});
+
+test("unsafe SMS endpoints are skipped without blocking secure WhatsApp delivery", async () => {
+  for (const url of ["http://example.org", "invalid", "https://user:pass@example.org"]) {
+    const result = await dispatchParentChannelBridge({
+      phone: "0712345678",
+      channel: "ALL",
+      message: "Test",
+      env: { SMS_WEBHOOK_URL: url, WHATSAPP_WEBHOOK_URL: "https://example.org/wa" },
+      fetchImpl: async (target) => {
+        assert.equal(target, "https://example.org/wa");
+        return { ok: true, status: 200 };
+      },
+      logger: {},
+    });
+    assert.equal(result.sms.skipped, true);
+    assert.equal(result.whatsapp.delivered, true);
+  }
 });

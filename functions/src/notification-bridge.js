@@ -67,12 +67,9 @@ function formatTransitBridgeMessage(event) {
       return `Safiri Update: ${studentName} arrived safely at ${dropoffStop} via bus ${busPlate}.`;
     case "ABSENT":
       return `Safiri Update: ${studentName} has been marked ABSENT for bus ${busPlate}.`;
-    case "BUS_ALERT": {
-      const title = sanitizeInlineText(event.alertTitle, "Service Alert");
-      const detail = sanitizeInlineText(event.detail, "Open Safiri for live route status.");
-      const scope = sanitizeInlineText(event.busPlate, "Fleet");
-      return `Safiri Alert (${scope}): ${title} - ${detail}`.slice(0, 320);
-    }
+    case "BUS_ALERT":
+      // Fleet broadcasts reach all opted-in parents, including those on other routes.
+      return "Safiri bus alert: Open Safiri for details.";
     default:
       return `Safiri Update (${busPlate}): Open Safiri for live shuttle progress.`;
   }
@@ -107,6 +104,11 @@ async function postBridgeWebhook({
   channelTag,
   logger,
 }) {
+  const endpoint = URL.canParse(url) ? new URL(url) : null;
+  if (endpoint?.protocol !== "https:" || endpoint.username || endpoint.password) {
+    logger?.error?.("Invalid bridge HTTPS endpoint", { channel: channelTag });
+    return { delivered: false, skipped: true };
+  }
   const headers = { "Content-Type": "application/json" };
   if (typeof token === "string" && token.trim().length > 0) {
     headers.Authorization = `Bearer ${token.trim()}`;
@@ -114,6 +116,8 @@ async function postBridgeWebhook({
 
   const response = await fetchImpl(url, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
     headers,
     body: JSON.stringify(payload),
   });

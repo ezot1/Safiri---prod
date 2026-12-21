@@ -6,7 +6,6 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
 
@@ -77,24 +76,11 @@ android {
   signingConfigs {
     val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
     val releaseKeystoreFile = file(releaseKeystorePath)
-    val hasReleaseKeystore = releaseKeystoreFile.exists() && !System.getenv("STORE_PASSWORD").isNullOrEmpty()
-
     create("release") {
-      if (hasReleaseKeystore) {
-        storeFile = releaseKeystoreFile
-        storePassword = System.getenv("STORE_PASSWORD")
-        keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
-        keyPassword = System.getenv("KEY_PASSWORD") ?: System.getenv("STORE_PASSWORD")
-      }
-    }
-    create("debugConfig") {
-      val debugFile = file("${rootDir}/debug.keystore")
-      if (debugFile.exists()) {
-        storeFile = debugFile
-        storePassword = "android"
-        keyAlias = "androiddebugkey"
-        keyPassword = "android"
-      }
+      storeFile = releaseKeystoreFile
+      storePassword = System.getenv("STORE_PASSWORD")
+      keyAlias = System.getenv("KEY_ALIAS")
+      keyPassword = System.getenv("KEY_PASSWORD")
     }
   }
 
@@ -104,16 +90,8 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      val releaseKeystoreFile = file(releaseKeystorePath)
-      if (releaseKeystoreFile.exists() && !System.getenv("STORE_PASSWORD").isNullOrEmpty()) {
-        signingConfig = signingConfigs.getByName("release")
-      } else {
-        // Fallback to debug configuration for local building/testing
-        signingConfig = signingConfigs.getByName("debugConfig")
-      }
+      signingConfig = signingConfigs.getByName("release")
     }
-    debug { signingConfig = signingConfigs.getByName("debugConfig") }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
@@ -124,13 +102,6 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
-}
-
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -211,41 +182,23 @@ tasks.withType<Test> {
   }
 }
 
-gradle.taskGraph.whenReady {
-  val runningReleasePackaging = allTasks.any { task ->
-    task.project == project && (
-      task.name.equals("packageRelease", ignoreCase = true) ||
-      task.name.equals("signReleaseBundle", ignoreCase = true) ||
-      task.name.equals("bundleRelease", ignoreCase = true) ||
-      task.name.equals("assembleRelease", ignoreCase = true)
-    )
-  }
-  if (runningReleasePackaging) {
-    val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-    val releaseKeystoreFile = file(releaseKeystorePath)
-    val storePassword = System.getenv("STORE_PASSWORD").orEmpty()
-    val keyAlias = System.getenv("KEY_ALIAS").orEmpty()
-    val keyPassword = System.getenv("KEY_PASSWORD").orEmpty()
-    val hasReleaseSigning = releaseKeystoreFile.exists() && storePassword.isNotEmpty()
-    val isStrictReleaseSigning = project.hasProperty("requireReleaseSigning") ||
-        System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
-
-    if (!hasReleaseSigning) {
-      if (isStrictReleaseSigning) {
-        throw GradleException(
-          "Release upload keystore secrets are missing (KEYSTORE_PATH/my-upload-key.jks and STORE_PASSWORD required). " +
-          "Aborting strict release build."
-        )
-      } else {
-        logger.warn(
-          "WARNING: Release keystore not configured ($releaseKeystorePath); " +
-          "using local debugConfig fallback. Do not upload fallback-signed artifacts to Play Store."
-        )
-      }
-    } else if (isStrictReleaseSigning && (keyAlias.isEmpty() || keyPassword.isEmpty())) {
-      throw GradleException(
-        "Release signing requires KEY_ALIAS and KEY_PASSWORD when strict CI release signing is enabled."
-      )
+// Validate before packaging, while keeping CI compilation independent of signing keys.
+val validateReleaseInputs = tasks.register("validateReleaseInputs") {
+  val keystore = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks")
+  val firebaseConfig = file("google-services.json")
+  val signingConfigured = listOf("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
+    .all { !System.getenv(it).isNullOrBlank() }
+  doLast {
+    check(keystore.isFile && signingConfigured) {
+      "Provide the release keystore, STORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD."
     }
+    check(firebaseConfig.isFile) { "Release requires app/google-services.json." }
+  }
+}
+
+tasks.configureEach {
+  if (name in setOf("packageRelease", "packageReleaseBundle", "signReleaseBundle",
+                    "bundleRelease", "assembleRelease")) {
+    dependsOn(validateReleaseInputs)
   }
 }

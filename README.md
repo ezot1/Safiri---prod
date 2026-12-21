@@ -81,6 +81,7 @@ For production deployment:
 3. Download `google-services.json` and place it in the `app/` directory (see `app/google-services.json.example`).
 4. Enable **Firebase Auth** (Email/Password & Google Sign-In) and **Cloud Firestore**. Create the named Firestore database whose ID matches `app/src/main/res/values/firebase_applet_config.xml`; the alert function is configured for that same database.
    Register the Android app in Firebase App Check with the reCAPTCHA Enterprise provider, and make sure the release `recaptcha_site_key` resource matches that Firebase project. Register debug tokens separately for development; payment callables enforce App Check.
+   Before switching rules or billing functions, verify that every intended administrator has both an `admins/{uid}` document and a `users/{uid}` profile with role `ADMIN` in the named database. Use trusted backend tooling for provisioning. Document existence grants administrator access, so remove the grant on revocation and update the profile. Email alone grants no access. Verify staff sign-in and billing access in staging.
 5. Select the Firebase project and configure Daraja credentials using Firebase Secret Manager; do not put credentials in the app or a checked-in file:
    ```bash
    firebase use YOUR_FIREBASE_PROJECT_ID
@@ -180,10 +181,10 @@ In your GitHub repository, navigate to **Settings > Secrets and variables > Acti
 ```
 
 ### Running Firestore Security Rules Unit Tests
-Safiri includes exhaustive security rule verification covering PII bounds, role escalation prevention, and student access isolation.
+Use Java 21 and Firebase CLI 14.27.0 on PATH. The tests run against a local demo project and clear emulator data between tests.
 ```bash
-npm install
-npm test
+npm ci
+npm run test:rules
 ```
 
 ### Running Cloud Function Tests
@@ -200,9 +201,10 @@ npm --prefix functions test
 Before uploading `app-release.aab` to Google Play Console:
 - [x] **App ID**: `com.aistudio.safiri.axrtqp` configured in `app/build.gradle.kts`.
 - [x] **SDK Compatibility**: `minSdk = 24`, `targetSdk = 36`, `compileSdk = 36`.
-- [x] **Release Signing**: Configured with fallback for CI and environment variable support for production keys.
+- [ ] **Release signing** requires a release keystore at `KEYSTORE_PATH` (default `my-upload-key.jks` in the project root), `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` and `app/google-services.json`. Run `./gradlew bundleRelease` in a trusted build environment and verify the signing certificate.
+- [ ] Configure direct HTTPS notification webhook URLs without embedded credentials or redirects. Keep service secrets out of the Android build. Use only public client keys in the app.
 - [x] **ProGuard / R8**: Code minification, resource shrinking, and hardened keep rules in `app/proguard-rules.pro` for Firebase, Room, and Coroutines.
-- [x] **Gradle Wrapper**: Verified Gradle 8.13 distribution wrapper included.
+- [x] **Gradle Wrapper**: Gradle 9.3.1 distribution checksum pinned.
 - [ ] **Data Safety Section**: Declare Location (`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`) and Notifications (`POST_NOTIFICATIONS`) in Play Console.
 - [ ] **Privacy Policy**: Provide a valid URL for your school/organization privacy policy.
 

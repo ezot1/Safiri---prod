@@ -380,6 +380,15 @@ test("Shadow update & PII isolation: Bob cannot read Alice's profile, Alice cann
   await assertSucceeds(aliceDb.collection("users").doc(PARENT_ALICE).delete());
 });
 
+test("A verified email alone does not grant administrator access", async () => {
+  const db = testEnv.authenticatedContext("unprovisioned", {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  await assertFails(db.collection("users").get());
+  await assertFails(db.collection("admins").doc("unprovisioned").set({active: true}));
+});
+
 test("Email spoofing test: unverified admin email token is rejected", async () => {
   const spooferDb = testEnv.authenticatedContext("spoofer_uid", {
     email: ADMIN_EMAIL,

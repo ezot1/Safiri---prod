@@ -49,19 +49,13 @@ function assertAdmin(request) {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign in as a school administrator.");
   }
-  const { uid, token } = request.auth;
+  const { uid } = request.auth;
   return database
     .collection("admins")
     .doc(uid)
     .get()
     .then((admin) => {
-      if (
-        !admin.exists &&
-        !(
-          token.email === "info@veritasglobaladvisory.org" &&
-          token.email_verified === true
-        )
-      ) {
+      if (!admin.exists) {
         throw new HttpsError(
           "permission-denied",
           "Only an authorized school administrator can manage billing.",
@@ -114,6 +108,7 @@ async function postDarajaJson(path, payload) {
     `${baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
     {
       headers: { Authorization: `Basic ${credentials}` },
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     },
   );
@@ -137,6 +132,7 @@ async function postDarajaJson(path, payload) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
+      redirect: "error",
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {

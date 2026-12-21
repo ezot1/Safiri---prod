@@ -107,12 +107,7 @@ exports.notifyOnActiveAlert = onDocumentCreated(
         .collection("users")
         .where("role", "==", "PARENT")
         .get();
-      const alertText = formatTransitBridgeMessage({
-        eventType: "BUS_ALERT",
-        busPlate: alert?.busPlate,
-        alertTitle: alert?.title,
-        detail: alert?.detail,
-      });
+      const alertText = formatTransitBridgeMessage({ eventType: "BUS_ALERT" });
       for (const parentDoc of parentsSnap.docs) {
         const parentData = parentDoc.data();
         const channel = normalizeChannel(parentData.notificationChannel);

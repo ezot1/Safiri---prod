@@ -576,7 +576,6 @@ class AppViewModel internal constructor(
     }
 
     companion object {
-        private const val CHIEF_ADMIN_EMAIL = "info@veritasglobaladvisory.org"
         private const val PBKDF2_PREFIX = "pbkdf2:"
         private const val PBKDF2_ITERATIONS = 12000
 
@@ -1587,8 +1586,13 @@ class AppViewModel internal constructor(
             val remoteProfileResult = firestoreRepository?.getUserProfile(firebaseUser.uid)
             val remoteProfile = remoteProfileResult?.getOrNull()
 
-            if (existing != null || remoteProfile != null) {
-                val effectiveRoleStr = remoteProfile?.role ?: existing?.role ?: "PARENT"
+            if (remoteProfileResult == null || remoteProfileResult.isFailure) {
+                clearCredentials()
+                onComplete(false, "Could not verify your cloud profile. Please try again.")
+                return@launch
+            }
+            if (remoteProfile != null) {
+                val effectiveRoleStr = remoteProfile.role
                 val registeredRole = when (effectiveRoleStr) {
                     "PARENT" -> UserRole.PARENT
                     "DRIVER" -> UserRole.DRIVER
@@ -1635,18 +1639,14 @@ class AppViewModel internal constructor(
                 return@launch
             }
 
-            // New Google user: allow verified Chief Admin email on Admin portal; otherwise restrict self-registration to Parent
-            val isVerifiedChiefAdmin = selectedRole == UserRole.ADMIN &&
-                email == CHIEF_ADMIN_EMAIL &&
-                firebaseUser.isEmailVerified
-
-            if (selectedRole != UserRole.PARENT && !isVerifiedChiefAdmin) {
+            // Staff profiles must be provisioned by UID before sign-in.
+            if (selectedRole != UserRole.PARENT) {
                 clearCredentials()
                 onComplete(false, "Driver and School Administrator accounts must be provisioned by your school administrator.")
                 return@launch
             }
 
-            val assignedRole = if (isVerifiedChiefAdmin) UserRole.ADMIN else UserRole.PARENT
+            val assignedRole = UserRole.PARENT
             val displayName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
                 ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
 
@@ -3805,7 +3805,7 @@ class AppViewModel internal constructor(
                         viewModelScope.launch {
                             val remoteProfile = firestoreRepository?.getUserProfile(fbUser.uid)?.getOrNull()
                             val localUser = userDao?.getUserByEmail(email)
-                            val roleStr = remoteProfile?.role ?: localUser?.role
+                            val roleStr = remoteProfile?.role
                             if (roleStr != null) {
                                 val userRole = when (roleStr) {
                                     "PARENT" -> UserRole.PARENT
