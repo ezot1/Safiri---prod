@@ -1391,7 +1391,7 @@ class AppViewModel internal constructor(
         if (fsEx != null) {
             return when (fsEx.code) {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                    "Cloud permission denied. Ensure your account is signed in with Google and Firestore rules are active."
+                    "Firestore denied access to your school data. Contact your school administrator."
                 FirebaseFirestoreException.Code.UNAVAILABLE ->
                     "Cloud service temporarily unavailable. Check your connection and try again."
                 else -> fsEx.localizedMessage ?: "Database error occurred. Please try again."
@@ -1435,11 +1435,8 @@ class AppViewModel internal constructor(
                     return@launch
                 }
 
-                val user = userDao?.getUserByEmail(trimmedEmail)
-                if (user?.provider == "google") {
-                    onComplete(false, "This account uses Google Sign-In. Please tap 'Sign In with Google'.")
-                    return@launch
-                }
+                // Cached sign-in providers can change when an account links a password.
+                val user = if (BuildConfig.DEBUG) userDao?.getUserByEmail(trimmedEmail) else null
 
                 if (BuildConfig.DEBUG && user?.provider == "email") {
                     if (!verifyPassword(passwordRaw, user.passwordHash)) {
@@ -1566,6 +1563,7 @@ class AppViewModel internal constructor(
         firebaseUser: FirebaseUser,
         selectedRole: UserRole,
         isSignUpMode: Boolean,
+        automatic: Boolean = false,
         onComplete: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
@@ -1583,19 +1581,32 @@ class AppViewModel internal constructor(
                 return@launch
             }
 
-            val existing = userDao?.getUserByEmail(email)
-            val remoteProfileResult = firestoreRepository?.getUserProfile(firebaseUser.uid)
-            val remoteProfile = remoteProfileResult?.getOrNull()
+            val repo = firestoreRepository
+            if (repo == null) {
+                clearCredentials()
+                onComplete(false, "Account profile service is unavailable. Please try again later.")
+                return@launch
+            }
+            val remoteProfile = repo.getUserProfile(firebaseUser.uid).getOrElse { failure ->
+                clearCredentials()
+                onComplete(false, (failure as? Exception)?.let { authErrorMessage(it) }
+                    ?: "Unable to load your account profile. Please try again.")
+                return@launch
+            }
 
-            if (existing != null || remoteProfile != null) {
-                val effectiveRoleStr = remoteProfile?.role ?: existing?.role ?: "PARENT"
+            if (remoteProfile != null) {
+                val effectiveRoleStr = remoteProfile.role
                 val registeredRole = when (effectiveRoleStr) {
                     "PARENT" -> UserRole.PARENT
                     "DRIVER" -> UserRole.DRIVER
                     "ADMIN" -> UserRole.ADMIN
-                    else -> UserRole.PARENT
+                    else -> {
+                        clearCredentials()
+                        onComplete(false, "Your account has an invalid role. Contact your school administrator.")
+                        return@launch
+                    }
                 }
-                if (registeredRole != selectedRole) {
+                if (!automatic && registeredRole != selectedRole) {
                     clearCredentials()
                     val expectedPortal = when (registeredRole) {
                         UserRole.PARENT -> "Parent"
@@ -1605,8 +1616,7 @@ class AppViewModel internal constructor(
                     onComplete(false, "This account is registered as a $expectedPortal. Please use the correct login portal.")
                     return@launch
                 }
-                val resolvedName = remoteProfile?.displayName?.takeIf { it.isNotBlank() }
-                    ?: existing?.name
+                val resolvedName = remoteProfile.displayName.takeIf { it.isNotBlank() }
                     ?: firebaseUser.displayName?.takeIf { it.isNotBlank() }
                     ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
 
@@ -1623,8 +1633,8 @@ class AppViewModel internal constructor(
                 _currentUser.value = email
                 _currentRole.value = registeredRole
                 _currentUserName.value = resolvedName
-                _currentUserPhone.value = remoteProfile?.phone.orEmpty()
-                remoteProfile?.notificationChannel?.let { raw ->
+                _currentUserPhone.value = remoteProfile.phone.orEmpty()
+                remoteProfile.notificationChannel?.let { raw ->
                     runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
                         _notificationDeliveryChannel.value = ch
                     }
@@ -1632,6 +1642,13 @@ class AppViewModel internal constructor(
                 startFirestoreRealtimeSync(firebaseUser.uid, registeredRole)
                 recordSignInAttempt(email, success = true)
                 onComplete(true, "Signed in with Google!")
+                return@launch
+            }
+
+            // A silent sign-in has no explicit portal or registration choice.
+            if (automatic) {
+                clearCredentials()
+                onComplete(false, "Choose your portal and sign in to continue.")
                 return@launch
             }
 
@@ -1650,7 +1667,7 @@ class AppViewModel internal constructor(
             val displayName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
                 ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
 
-            val createResult = firestoreRepository?.createUserProfile(
+            val createResult = repo.createUserProfile(
                 FirestoreUserProfile(
                     id = firebaseUser.uid,
                     userId = firebaseUser.uid,
@@ -1659,7 +1676,7 @@ class AppViewModel internal constructor(
                     role = assignedRole.name
                 )
             )
-            if (createResult?.isFailure == true) {
+            if (createResult.isFailure) {
                 clearCredentials()
                 val failure = createResult.exceptionOrNull() as? Exception
                 onComplete(
@@ -3804,21 +3821,20 @@ class AppViewModel internal constructor(
                     if (email != null) {
                         viewModelScope.launch {
                             val remoteProfile = firestoreRepository?.getUserProfile(fbUser.uid)?.getOrNull()
-                            val localUser = userDao?.getUserByEmail(email)
-                            val roleStr = remoteProfile?.role ?: localUser?.role
-                            if (roleStr != null) {
+                            if (remoteProfile != null && auth.currentUser?.uid == fbUser.uid) {
+                                val roleStr = remoteProfile.role
                                 val userRole = when (roleStr) {
                                     "PARENT" -> UserRole.PARENT
                                     "DRIVER" -> UserRole.DRIVER
                                     "ADMIN" -> UserRole.ADMIN
-                                    else -> UserRole.PARENT
+                                    else -> return@launch
                                 }
                                 if (_currentUser.value == null) {
                                     _currentUser.value = email
                                     _currentRole.value = userRole
-                                    _currentUserName.value = remoteProfile?.displayName ?: localUser?.name ?: "User"
-                                    _currentUserPhone.value = remoteProfile?.phone.orEmpty()
-                                    remoteProfile?.notificationChannel?.let { raw ->
+                                    _currentUserName.value = remoteProfile.displayName.ifBlank { "User" }
+                                    _currentUserPhone.value = remoteProfile.phone.orEmpty()
+                                    remoteProfile.notificationChannel?.let { raw ->
                                         runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
                                             _notificationDeliveryChannel.value = ch
                                         }
