@@ -317,16 +317,15 @@ fun LoginScreen(
         RoleCard(
             title = "Driver",
             description = if (isSignUpMode) {
-                "Provisioned by your School Administrator (use Sign In tab)."
+                "Activate your school invitation or sign in."
             } else {
                 "Log routes, track boarding students & send SOS."
             },
             icon = Icons.Filled.DriveEta,
             selected = selectedRole == UserRole.DRIVER,
             accentColor = GreenAccent,
-            enabled = !isSignUpMode,
-            badgeText = if (isSignUpMode) "Sign In only" else null,
-            onClick = { selectedRole = UserRole.DRIVER },
+            enabled = true,
+            onClick = { isSignUpMode = false; selectedRole = UserRole.DRIVER },
             testTag = "role_driver_card"
         )
 
@@ -335,16 +334,15 @@ fun LoginScreen(
         RoleCard(
             title = "School Administrator",
             description = if (isSignUpMode) {
-                "Provisioned by your School Administrator (use Sign In tab)."
+                "Request school registration or activate your account."
             } else {
                 "Monitor the full fleet, manage rosters, send alerts."
             },
             icon = Icons.Filled.School,
             selected = selectedRole == UserRole.ADMIN,
             accentColor = PurpleAccent,
-            enabled = !isSignUpMode,
-            badgeText = if (isSignUpMode) "Sign In only" else null,
-            onClick = { selectedRole = UserRole.ADMIN },
+            enabled = true,
+            onClick = { isSignUpMode = false; selectedRole = UserRole.ADMIN },
             testTag = "role_admin_card"
         )
 
@@ -442,14 +440,14 @@ fun LoginScreen(
                 )
             }
         } else {
-            var showEmailSignIn by remember { mutableStateOf(false) }
+            var showEmailSignIn by remember(selectedRole) { mutableStateOf(selectedRole != UserRole.PARENT) }
 
             TextButton(
                 onClick = { showEmailSignIn = !showEmailSignIn },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = if (showEmailSignIn) "Hide Email Sign-In" else "Have an email/password account? Sign in here",
+                    text = if (showEmailSignIn) "Hide Email Sign-In" else "Sign in with email and password",
                     color = TextSecondaryColor,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -556,6 +554,7 @@ fun LoginScreen(
                     )
                 }
             }
+            LoginHelp(selectedRole, email)
         }
 
         Spacer(modifier = Modifier.height(40.dp))
