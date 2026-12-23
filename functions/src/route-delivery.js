@@ -27,7 +27,12 @@ async function recipients(db, alert) {
 
 // Data-only messages let the app reject notifications for a previous user
 // of the same phone. Fetch any sensitive content under current Firestore rules.
-async function deliver(db, messaging, audience, data) {
+const { setTimeout: pause } = require("node:timers/promises");
+const transient = new Set(["messaging/server-unavailable", "messaging/unavailable",
+  "messaging/internal-error", "app/network-error"]);
+const expired = new Set(["messaging/registration-token-not-registered", "messaging/invalid-registration-token"]);
+
+async function deliver(db, messaging, audience, data, wait = pause) {
   const messages = [];
   const refs = [];
   for (const uid of audience) {
@@ -40,18 +45,38 @@ async function deliver(db, messaging, audience, data) {
       refs.push(doc.ref);
     }
   }
-  let failed = false;
+  let sent = 0;
+  let failed = 0;
   for (let i = 0; i < messages.length; i += 500) {
-    const batch = await messaging.sendEach(messages.slice(i, i + 500));
-    for (const [j, result] of batch.responses.entries()) {
-      if (result.success) continue;
-      if (["messaging/registration-token-not-registered", "messaging/invalid-registration-token"]
-        .includes(result.error?.code)) await refs[i+j].delete();
-      else failed = true;
+    let pending = messages.slice(i, i + 500).map((message, j) => ({message, ref:refs[i+j]}));
+    for (let attempt = 0; pending.length && attempt < 3; attempt++) {
+      if (attempt) await wait(1000 * 2 ** (attempt - 1));
+      let responses;
+      try {
+        ({responses} = await messaging.sendEach(pending.map(item => item.message)));
+      } catch (error) {
+        if (transient.has(error.code)) continue;
+        failed += pending.length;
+        pending = [];
+        break;
+      }
+      const retry = [];
+      for (const [j, item] of pending.entries()) {
+        const result = responses[j];
+        if (result?.success) {
+          sent++;
+          continue;
+        }
+        const code = result?.error?.code;
+        if (expired.has(code)) await item.ref.delete();
+        else if (transient.has(code)) retry.push(item);
+        else failed++;
+      }
+      pending = retry;
     }
+    failed += pending.length;
   }
-  if (failed) throw new Error("Temporary push failure");
-  return messages.length;
+  return {sent, failed};
 }
 
 module.exports = { recipients, deliver };

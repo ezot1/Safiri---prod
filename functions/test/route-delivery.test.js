@@ -43,6 +43,7 @@ test("unscoped legacy alerts cannot reach unrelated families", async () => {
 test("FCM batches bind each message to the current user and prune only invalid tokens", async () => {
   const removed = [];
   const sizes = [];
+  const waits = [];
   const db = {collection: () => ({doc: uid => ({collection: () => ({
     get: async () => ({docs:Array.from({length:501}, (_,i) => ({
       get:key => ({token:uid+i, platform:"android"})[key],
@@ -59,7 +60,25 @@ test("FCM batches bind each message to the current user and prune only invalid t
       ? {success:false, error:{code:"messaging/registration-token-not-registered"}}
       : token === "alice500" ? {success:false, error:{code:"messaging/unavailable"}} : {success:true})};
   }};
-  await assert.rejects(deliver(db, messaging, ["alice"], {type:"bus_alert"}), /Temporary push failure/);
-  assert.deepEqual(sizes, [500,1]);
+  const outcome = await deliver(db, messaging, ["alice"], {type:"bus_alert"}, async ms => waits.push(ms));
+  assert.deepEqual(outcome, {sent:499, failed:1});
+  assert.deepEqual(waits, [1000,2000]);
+  assert.deepEqual(sizes, [500,1,1,1]);
   assert.deepEqual(removed, [0]);
+});
+
+test("transient failures retry only unsent devices and stop on success", async () => {
+  const db = {collection: () => ({doc: () => ({collection: () => ({
+    get: async () => ({docs:["first", "second"].map(token => ({
+      get:key => ({token, platform:"android"})[key],
+    }))})
+  })})})};
+  const batches = [];
+  const messaging = {sendEach: async messages => {
+    batches.push(messages.map(m => m.token));
+    return {responses: messages.map(({token}) => token === "second" && batches.length === 1
+      ? {success:false, error:{code:"messaging/server-unavailable"}} : {success:true})};
+  }};
+  assert.deepEqual(await deliver(db, messaging, ["alice"], {}, async () => {}), {sent:2,failed:0});
+  assert.deepEqual(batches, [["first","second"],["second"]]);
 });
