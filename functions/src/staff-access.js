@@ -1,20 +1,16 @@
 // Privileged writes run only in the Admin SDK. All access collections are
 // private under the default-deny Firestore rules.
 const { randomBytes } = require("node:crypto");
-const { getAuth } = require("firebase-admin/auth");
-const { FieldValue } = require("firebase-admin/firestore");
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { isOwner, normalizeEmail, required, schoolCode } = require("./access-policy");
 
-module.exports = function staffAccess(db) {
-  const stamp = () => FieldValue.serverTimestamp();
+module.exports = function staffAccess(db, { auth, stamp, HttpsError }) {
   const school = db.doc("school_access/main");
   const requests = db.collection("school_requests");
   const invalid = message => new HttpsError("invalid-argument", message);
   const denied = () => new HttpsError("permission-denied", "This action requires an authorized administrator.");
   const conflict = message => new HttpsError("failed-precondition", message);
 
-  return onCall({ region: "us-central1", enforceAppCheck: true, maxInstances: 5 }, async request => {
+  return async request => {
     const { action, ...data } = request.data || {};
     const user = request.auth;
     const owner = isOwner(user);
@@ -68,12 +64,21 @@ module.exports = function staffAccess(db) {
       if (field("confirmSchool", 120) !== schoolName) throw conflict("Confirm the exact school name.");
     }
 
+    if (email.length > 160) throw invalid("Use a shorter staff email.");
+    const findBus = async tx => {
+      const buses = await tx.get(db.collection("fleet_buses").where("plate", "==", plate).limit(2));
+      const bus = buses.docs[0];
+      if (buses.size > 1 || (bus && bus.get("driverUid")))
+        throw conflict("This bus already has a driver. Check the roster and retry with an unassigned plate.");
+      return bus;
+    };
     // Reserve a private, random UID before creating the Auth account. A retry
     // can resume a failed write, but can never promote an existing email user.
     const invite = db.collection("staff_invites").doc(Buffer.from(email).toString("base64url"));
     const role = driver ? "DRIVER" : "ADMIN";
     const uid = await db.runTransaction(async tx => {
       const prior = await tx.get(invite);
+      if (driver) await findBus(tx);
       if (!driver && (await tx.get(school)).exists) throw conflict("This installation already has a school. Use a separate deployment for another school.");
       if (prior.exists) {
         if (prior.get("role") !== role || prior.get("source") !== (entry?.id || user.uid) || prior.get("status") !== "reserved")
@@ -84,7 +89,7 @@ module.exports = function staffAccess(db) {
       tx.create(invite, { uid: next, role, source: entry?.id || user.uid, status: "reserved", createdAt: stamp() });
       return next;
     });
-    const auth = getAuth();
+
     try {
       await auth.createUser({ uid, displayName: name, email });
     } catch (err) {
@@ -97,14 +102,11 @@ module.exports = function staffAccess(db) {
       const reserved = await tx.get(invite);
       if (reserved.get("status") !== "reserved" || reserved.get("uid") !== uid) throw conflict("Invitation already processed.");
       if (driver) {
-        const buses = await tx.get(db.collection("fleet_buses").where("plate", "==", plate).limit(2));
-        const bus = buses.docs[0];
-        if (buses.size > 1 || (bus && bus.get("driverUid") && bus.get("driverUid") !== uid))
-          throw conflict("This bus already has a driver. Check the roster and retry with an unassigned plate.");
-        const assignment = { driverUid: uid, driverName: name, updatedAt: stamp() };
+        const bus = await findBus(tx);
+        const assignment = { driverUid: uid, driverName: name, status: "Active", updatedAt: stamp() };
         if (bus) tx.update(bus.ref, assignment);
         else tx.create(db.collection("fleet_buses").doc("bus_" + plate.toLowerCase().replace(/[^a-z0-9]/g, "_")),
-          { ...assignment, plate, capacity: 22, studentCount: 0, occupancyCount: 0, lat: 0, lng: 0, speed: 0, status: "Inactive" });
+          { ...assignment, plate, capacity: 22, studentCount: 0, occupancyCount: 0, lat: 0, lng: 0, speed: 0 });
         tx.create(db.collection("drivers").doc(uid), { uid, name, busPlate: plate, active: true, createdAt: stamp(), updatedAt: stamp() });
       } else {
         if ((await tx.get(entry)).get("status") !== "pending" || (await tx.get(school)).exists)
@@ -117,5 +119,5 @@ module.exports = function staffAccess(db) {
       tx.update(invite, { status: "issued", issuedAt: stamp() });
     });
     return { sendTo: email, message: "Account approved." };
-  });
+  };
 };
