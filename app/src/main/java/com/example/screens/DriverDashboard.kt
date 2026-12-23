@@ -120,7 +120,7 @@ fun DriverRouteTab(viewModel: AppViewModel) {
     val progress by viewModel.progress.collectAsState()
     val etaMinutes by viewModel.etaMinutes.collectAsState()
     val stops by viewModel.routeStops.collectAsState()
-    val sosActive by viewModel.sosActive.collectAsState()
+    val fleet by viewModel.adminFleetBuses.collectAsState()
     val boardedCount by viewModel.boardedCount.collectAsState()
     val kilimaniComplete by viewModel.kilimaniComplete.collectAsState()
     val driverNextStopName by viewModel.driverNextStopName.collectAsState()
@@ -171,7 +171,10 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                 .fillMaxWidth()
                 .wrapContentHeight()
         ) {
-            if (hasDriverOperationalData) {
+            if (!com.example.BuildConfig.DEBUG && effectiveBusPlate.isNotBlank()) {
+                com.example.components.TripLocation(fleet.filter { it.plate == effectiveBusPlate },
+                    Modifier.fillMaxWidth().padding(top = 66.dp))
+            } else if (hasDriverOperationalData) {
                 MapHero(
                     progressPct = progress,
                     busPlate = effectiveBusPlate.ifBlank {
@@ -260,48 +263,7 @@ fun DriverRouteTab(viewModel: AppViewModel) {
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // SOS alert banner inside the sheet
-        AnimatedVisibility(visible = sosActive) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = RedAccent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Emergency alert sent",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Contact emergency services and school dispatch for urgent assistance.",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp
-                        )
-                    }
-                    Button(
-                        onClick = { viewModel.dismissSOS() },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("Dismiss", color = RedAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
+        DriverEmergency(viewModel)
 
         // Live GPS Telemetry Control Card
         SafiriCard(testTag = "driver_gps_telemetry_card") {
@@ -332,7 +294,7 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                             isLiveGpsActive ->
                                 "Lat ${"%.5f".format(driverGpsLat)}, Lng ${"%.5f".format(driverGpsLng)} • $driverSpeedKmh km/h"
                             hasDriverOperationalData ->
-                                "Using route schedule estimate until device GPS is enabled"
+                                "Enable GPS to share your bus location"
                             else ->
                                 "Live GPS reporting will sync once a bus is assigned"
                         },
@@ -407,7 +369,7 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                     Spacer(modifier = Modifier.width(6.dp))
                     MetricTile(label = "NEXT STOP", value = nextStopDisplay, modifier = Modifier.weight(1.2f))
                     Spacer(modifier = Modifier.width(6.dp))
-                    MetricTile(label = "ETA", value = "${etaMinutes}m", modifier = Modifier.weight(0.8f))
+                    MetricTile(label = "ETA", value = if (etaMinutes > 0) "${etaMinutes}m" else "Unavailable", modifier = Modifier.weight(0.8f))
                     Spacer(modifier = Modifier.width(6.dp))
                     MetricTile(label = "DONE %", value = "${(progress * 100).toInt()}%", modifier = Modifier.weight(0.9f))
                 }
@@ -465,7 +427,7 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                     label = "Assigned Bus Plate",
                     value = effectiveBusPlate.ifBlank { "Pending Assignment" }
                 )
-                SummaryLabelRow(label = "Distance Remaining", value = "${distanceKm} km")
+                SummaryLabelRow(label = "Distance Remaining", value = if (distanceKm > 0) "${distanceKm} km" else "Unavailable")
                 SummaryLabelRow(label = "Stops Completed", value = "$completedStopsCount / $totalStopsCount")
                 SummaryLabelRow(
                     label = "Students Confirmed Aboard",
@@ -501,7 +463,7 @@ fun DriverRouteTab(viewModel: AppViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Safiri collects precise device location while Live GPS is enabled so assigned parents and school dispatchers can follow your shuttle route and arrival ETA.",
+                        text = "Safiri collects precise device location while Live GPS is enabled so assigned parents and school dispatchers can follow your bus location.",
                         color = TextSecondaryColor,
                         fontSize = 13.sp,
                         lineHeight = 18.sp
@@ -1309,5 +1271,37 @@ fun SummaryLabelRow(label: String, value: String) {
     ) {
         Text(text = label, color = TextSecondaryColor, fontSize = 13.sp)
         Text(text = value, color = TextPrimaryColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun DriverEmergency(viewModel: AppViewModel, showButton: Boolean = false) {
+    val alerts by viewModel.activeAlerts.collectAsState()
+    val notice by viewModel.sosNotice.collectAsState()
+    val context = LocalContext.current
+    val active = alerts.firstOrNull { it.isSos }
+    val status = when {
+        active?.acknowledged == true -> "School dispatch acknowledged this SOS."
+        active != null -> "SOS saved. Waiting for school acknowledgement."
+        else -> notice
+    }
+    if (showButton || status != null) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            if (status != null) Text(status, color = RedAccent, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (showButton && active == null) {
+                    Button(onClick = { viewModel.triggerSOS() },
+                        colors = ButtonDefaults.buttonColors(containerColor = RedAccent)) { Text("SOS") }
+                }
+                TextButton(onClick = {
+                    val dial = android.content.Intent(android.content.Intent.ACTION_DIAL)
+                    try {
+                        context.startActivity(dial)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        android.widget.Toast.makeText(context, "Call dispatch from another phone.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }) { Text("Open phone dialler") }
+            }
+        }
     }
 }

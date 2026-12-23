@@ -453,6 +453,10 @@ test("Students: Parent can create/query own child, cannot run unfiltered list or
     });
   });
 
+  // Parent transfers require a verified server-side lookup, even for admins.
+  await assertFails(adminDb.doc("students/st_alice_1").update({
+    parentUid: PARENT_BOB, parentEmail: "bob@example.org", updatedAt: serverTimestamp()
+  }));
   // Query aligned with rule
   await assertSucceeds(
     aliceDb.collection("students").where("parentUid", "==", PARENT_ALICE).get()
@@ -722,12 +726,19 @@ test("Messages, alerts, incidents & fleet buses enforce RBAC and bounded queries
   await assertSucceeds(
     driverDb.collection("fleet_buses").doc("bus_732x").update({
       lat: -1.2935,
+      fixAt: serverTimestamp(),
       lng: 36.8205,
       speed: 38,
       occupancyCount: 14,
       updatedAt: serverTimestamp(),
     })
   );
+  await assertFails(driverDb.doc("fleet_buses/bus_732x").update({
+    lat: -1.284, fixAt: new Date(Date.now() - 180000), updatedAt: serverTimestamp()
+  }));
+  await assertFails(driverDb.doc("fleet_buses/bus_732x").update({
+    lat: -1.284, fixAt: new Date(Date.now() + 180000), updatedAt: serverTimestamp()
+  }));
   await assertFails(
     aliceDb.collection("fleet_buses").doc("bus_732x").update({
       status: "Delayed",
@@ -922,3 +933,64 @@ test("Firebase Cloud storage: valid JPEG data-URI student photos and admin-only 
   );
 });
 
+
+const routePlate = "KDE 732X";
+const otherPlate = "KDE 119A";
+const session = uid => testEnv.authenticatedContext(uid).firestore();
+const sos = () => ({
+  title: "EMERGENCY SOS TRIGGERED", authorUid: DRIVER_ERICK,
+  severity: "DANGER", status: "Ongoing", busPlate: routePlate,
+  detail: "Dispatch assistance needed", createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+});
+
+test("route listeners require an active driver or current guardian assignment", async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    await db.doc("students/alice_child").set({parentUid:PARENT_ALICE, assignedBusPlate:routePlate});
+    await db.doc("fleet_buses/a").set({plate:routePlate, driverUid:DRIVER_ERICK, status:"Active"});
+    await db.doc("fleet_buses/b").set({plate:otherPlate, driverUid:DRIVER_JOHN, status:"Active"});
+    await db.doc("alerts/a").set(sos());
+  });
+  const alice = session(PARENT_ALICE), bob = session(PARENT_BOB), driver = session(DRIVER_ERICK);
+  const route = (db, uid, plate) => db.doc("users/"+uid+"/routes/"+plate).set({studentId:"alice_child"});
+  await assertFails(route(bob, PARENT_BOB, routePlate));
+  await assertFails(route(bob, PARENT_ALICE, routePlate));
+  await assertFails(route(alice, PARENT_ALICE, otherPlate));
+  await assertSucceeds(route(alice, PARENT_ALICE, routePlate));
+  await assertSucceeds(alice.collection("fleet_buses").where("plate","==",routePlate).get());
+  await assertSucceeds(alice.collection("alerts").where("busPlate","==",routePlate).get());
+  await assertFails(alice.collection("fleet_buses").where("status","==","Active").get());
+  await assertFails(alice.doc("fleet_buses/b").get());
+  await assertFails(bob.doc("alerts/a").get());
+  await assertFails(driver.doc("fleet_buses/b").get());
+  await assertSucceeds(driver.collection("fleet_buses").where("plate","==",routePlate)
+    .where("driverUid","==",DRIVER_ERICK).get());
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    await db.doc("students/alice_child").update({assignedBusPlate:otherPlate});
+    await db.doc("drivers/"+DRIVER_ERICK).update({active:false});
+  });
+  await assertFails(alice.doc("fleet_buses/a").get());
+  await assertFails(alice.doc("alerts/a").get());
+  await assertFails(driver.doc("fleet_buses/a").get());
+  await assertFails(driver.doc("alerts/b").set(sos()));
+});
+
+test("expired billing still permits assigned SOS, admin acknowledgement and individual resolution", async () => {
+  await testEnv.withSecurityRulesDisabled(ctx =>
+    ctx.firestore().doc("subscriptions/main").update({currentPeriodEnd:serverTimestamp()}));
+  const driver = session(DRIVER_ERICK), admin = session(ADMIN_CHIEF);
+  await assertFails(driver.doc("alerts/wrong").set({...sos(),busPlate:otherPlate}));
+  await assertFails(driver.doc("alerts/news").set({...sos(),title:"Other"}));
+  await assertFails(driver.doc("alerts/forged").set({...sos(),acknowledgedBy:ADMIN_CHIEF}));
+  await assertSucceeds(driver.doc("alerts/sos").set(sos()));
+  await assertSucceeds(admin.collection("alerts").where("status","in",["Ongoing","Upcoming","Scheduled"]).get());
+  await assertSucceeds(driver.collection("alerts").where("busPlate","==",routePlate).get());
+  const { serverTimestamp: stamp } = require("firebase/firestore");
+  const ack = { acknowledgedBy:ADMIN_CHIEF, acknowledgedAt:stamp(), updatedAt:stamp() };
+  await assertFails(driver.doc("alerts/sos").update(ack));
+  await assertSucceeds(admin.doc("alerts/sos").update(ack));
+  await assertFails(admin.doc("alerts/sos").update(ack));
+  await assertFails(driver.doc("alerts/sos").update({status:"Resolved"}));
+  await assertSucceeds(admin.doc("alerts/sos").update({status:"Resolved",updatedAt:stamp()}));
+});

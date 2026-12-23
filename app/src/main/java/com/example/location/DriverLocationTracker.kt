@@ -83,7 +83,7 @@ object DriverLocationTracker {
             UPDATE_INTERVAL_MS
         )
             .setMinUpdateIntervalMillis(MIN_UPDATE_INTERVAL_MS)
-            .setMinUpdateDistanceMeters(5f)
+            .setMinUpdateDistanceMeters(0f)
             .build()
 
         val callback = object : LocationCallback() {

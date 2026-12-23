@@ -42,6 +42,35 @@ module.exports = function staffAccess(db, { auth, stamp, HttpsError }) {
       const doc = await school.get();
       return { message: doc.exists ? doc.get("name") + " • Parent code " + doc.get("code") : "No school approved yet." };
     }
+    if (action === "linkParent") {
+      const studentId = field("studentId", 128);
+      if (!/^[a-zA-Z0-9_-]+$/.test(studentId)) throw invalid("Check the student ID.");
+      const email = normalizeEmail(data.email, invalid);
+      const name = field("name", 100);
+      const phone = field("phone", 30);
+      if (phone.length < 3 || email.length > 160) throw invalid("Check the parent contact details.");
+      const missing = () => conflict("Use the verified email of an active Safiri parent.");
+      let parent;
+      try {
+        parent = await auth.getUserByEmail(email);
+      } catch (error) {
+        if (error.code === "auth/user-not-found") throw missing();
+        throw error;
+      }
+      if (!parent?.uid || !parent.emailVerified || parent.disabled) throw missing();
+      const student = db.doc("students/" + studentId);
+      await db.runTransaction(async tx => {
+        if (!owner && !(await tx.get(admin)).exists) throw denied();
+        const account = await tx.get(db.doc("users/" + parent.uid));
+        if (account.get("role") !== "PARENT" || account.get("userId") !== parent.uid) throw missing();
+        const record = await tx.get(student);
+        if (!record.exists) throw conflict("Student record is unavailable.");
+        if (record.get("parentEmail") !== data.previousEmail) throw conflict("Parent details changed. Reload the student.");
+        tx.update(student, { parentUid: parent.uid, parentName: name, parentPhone: phone,
+          parentEmail: email, updatedAt: stamp() });
+      });
+      return { message: "Verified parent linked." };
+    }
     const driver = action === "invite";
     let entry, name, email, plate, schoolName;
     if (driver) {
@@ -104,7 +133,7 @@ module.exports = function staffAccess(db, { auth, stamp, HttpsError }) {
       if (driver) {
         const bus = await findBus(tx);
         const assignment = { driverUid: uid, driverName: name, status: "Active", updatedAt: stamp() };
-        if (bus) tx.update(bus.ref, assignment);
+        if (bus) tx.update(bus.ref, { ...assignment, lat: 0, lng: 0, speed: 0 });
         else tx.create(db.collection("fleet_buses").doc("bus_" + plate.toLowerCase().replace(/[^a-z0-9]/g, "_")),
           { ...assignment, plate, capacity: 22, studentCount: 0, occupancyCount: 0, lat: 0, lng: 0, speed: 0 });
         tx.create(db.collection("drivers").doc(uid), { uid, name, busPlate: plate, active: true, createdAt: stamp(), updatedAt: stamp() });

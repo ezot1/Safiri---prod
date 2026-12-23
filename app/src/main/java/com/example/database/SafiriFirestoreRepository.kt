@@ -7,6 +7,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.firestore.MetadataChanges
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -535,16 +541,76 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
 
     // --- ALERTS ---
 
-    fun observeActiveAlerts(): Flow<List<FirestoreBusAlert>> =
-        db.collection(COLLECTION_ALERTS)
-            .whereIn("status", listOf("Ongoing", "Upcoming", "Scheduled"))
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    FirestoreBusAlert::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+    // The pointer selects a student for rules to verify. It grants no rights
+    // by itself. A fresh assignment automatically replaces an obsolete pointer.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeParentRoutes(uid: String): Flow<List<String>> =
+        db.collection(COLLECTION_STUDENTS).whereEqualTo("parentUid", uid)
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
+            .map { it.toObjects(FirestoreStudent::class.java) }
+            .map { students -> students.filter { it.assignedBusPlate.isNotBlank() && '/' !in it.assignedBusPlate }
+                .associate { it.assignedBusPlate to it.id } }
+            .distinctUntilChanged()
+            .flatMapLatest { assignments ->
+                flow {
+                    emit(emptyList())
+                    val routes = mutableListOf<String>()
+                    for ((plate, id) in assignments) {
+                        try {
+                            db.collection(COLLECTION_USERS).document(uid).collection("routes").document(plate)
+                                .set(mapOf("studentId" to id)).awaitResult()
+                            routes.add(plate)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            handleFirestoreError(error, OperationType.UPDATE, "routes")
+                        }
+                    }
+                    emit(routes)
+                }
             }
+
+    fun observeDriverRoutes(uid: String): Flow<List<String>> =
+        observeDriverBusPlate(uid).map { if (it.isBlank()) emptyList() else listOf(it) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private inline fun <reified T> byRoute(
+        plates: Flow<List<String>>, crossinline listen: (String) -> Flow<List<T>>
+    ): Flow<List<T>> = plates.flatMapLatest { values ->
+        if (values.isEmpty()) flowOf(emptyList())
+        else combine(values.map { plate ->
+            listen(plate).onStart { emit(emptyList()) }.catch { error ->
+                handleFirestoreError(error, OperationType.LIST, "route")
+                emit(emptyList())
+            }
+        }) { lists -> lists.flatMap { it } }
+    }
+
+    fun observeActiveAlerts(plates: Flow<List<String>>? = null): Flow<List<FirestoreBusAlert>> {
+        fun alerts(plate: String?): Flow<List<FirestoreBusAlert>> {
+            val collection = db.collection(COLLECTION_ALERTS)
+            val query = if (plate == null) collection.whereIn("status", listOf("Ongoing", "Upcoming", "Scheduled"))
+                        else collection.whereEqualTo("busPlate", plate)
+            return query.snapshots(MetadataChanges.INCLUDE)
+                .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
+                .map { snapshot -> snapshot.toObjects(FirestoreBusAlert::class.java)
+                    .filter { it.status in listOf("Ongoing", "Upcoming", "Scheduled") } }
+        }
+        return if (plates == null) alerts(null) else byRoute(plates) { alerts(it) }
+    }
+
+    suspend fun acknowledgeSos(id: String, uid: String): Result<Unit> = try {
+        db.collection(COLLECTION_ALERTS).document(id).update(mapOf(
+            "acknowledgedBy" to uid, "acknowledgedAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )).awaitResult()
+        Result.success(Unit)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
 
     suspend fun createAlert(alertId: String, alert: FirestoreBusAlert): Result<String> {
         val path = "$COLLECTION_ALERTS/$alertId"
@@ -685,20 +751,20 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
 
     // --- FLEET BUSES ---
 
-    fun observeActiveFleetBuses(): Flow<List<FirestoreFleetBus>> =
-        db.collection(COLLECTION_FLEET_BUSES)
-            .whereIn("status", listOf("On Time", "Delayed", "Active"))
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    FirestoreFleetBus::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+    fun observeAssignedFleetBuses(
+        plates: Flow<List<String>>, driverUid: String?
+    ): Flow<List<FirestoreFleetBus>> = byRoute(plates) { plate ->
+        val route = db.collection(COLLECTION_FLEET_BUSES).whereEqualTo("plate", plate)
+        val query = if (driverUid == null) route else route.whereEqualTo("driverUid", driverUid)
+        query.snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
+            .map { it.toObjects(FirestoreFleetBus::class.java) }
+    }
 
     fun observeAllFleetBuses(): Flow<List<FirestoreFleetBus>> =
         db.collection(COLLECTION_FLEET_BUSES)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreFleetBus::class.java,
@@ -724,7 +790,12 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     suspend fun getFleetBusForDriver(driverUid: String): Result<FirestoreFleetBus?> {
         val path = COLLECTION_FLEET_BUSES
         return try {
+            val driver = db.collection(COLLECTION_DRIVERS).document(driverUid)
+                .get(com.google.firebase.firestore.Source.SERVER).awaitResult()
+            val plate = driver.getString("busPlate")
+            if (driver.getBoolean("active") != true || plate.isNullOrBlank()) return Result.success(null)
             val snapshot = db.collection(COLLECTION_FLEET_BUSES)
+                .whereEqualTo("plate", plate)
                 .whereEqualTo("driverUid", driverUid)
                 .limit(2)
                 .get()
@@ -749,7 +820,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         busId: String,
         lat: Double,
         lng: Double,
-        speed: Long
+        speed: Long,
+        fixMillis: Long = System.currentTimeMillis()
     ): Result<Unit> {
         val path = "$COLLECTION_FLEET_BUSES/$busId"
         return try {
@@ -759,6 +831,7 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                         "lat" to lat,
                         "lng" to lng,
                         "speed" to speed,
+                        "fixAt" to java.util.Date(fixMillis),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -788,6 +861,7 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                         "lat" to lat,
                         "lng" to lng,
                         "speed" to speed,
+                        "fixAt" to java.util.Date(),
                         "occupancyCount" to occupancyCount,
                         "status" to status,
                         "updatedAt" to FieldValue.serverTimestamp()

@@ -73,6 +73,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.shareIn
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -151,8 +153,10 @@ class AppViewModel internal constructor(
         SupabaseStorageRepository()
     }
 
+    // The optional bucket currently returns permanent public URLs. Keep
+    // minors' thumbnails and reports in restricted Firestore in release builds.
     val isSupabaseStorageConfigured: Boolean
-        get() = supabaseStorageRepository.isConfigured
+        get() = BuildConfig.DEBUG && supabaseStorageRepository.isConfigured
 
     val isCloudStorageReady: Boolean
         get() = isSupabaseStorageConfigured || isFirestoreEnabled
@@ -357,6 +361,9 @@ class AppViewModel internal constructor(
     private val _driverNextStopName = MutableStateFlow("Kilimani Stop")
     val driverNextStopName: StateFlow<String> = _driverNextStopName.asStateFlow()
 
+    private val _sosNotice = MutableStateFlow<String?>(null)
+    val sosNotice = _sosNotice.asStateFlow()
+    private var sosWrite: Job? = null
     private val _sosActive = MutableStateFlow(false)
     val sosActive: StateFlow<Boolean> = _sosActive.asStateFlow()
 
@@ -1800,10 +1807,21 @@ class AppViewModel internal constructor(
         }
     }
 
+    private suspend fun unregisterPush() {
+        val uid = firebaseAuth?.currentUser?.uid ?: return
+        withTimeoutOrNull(2500L) {
+            runCatching {
+                val token = FirebaseMessaging.getInstance().token.await()
+                firestoreRepository?.removeDeviceMessagingToken(uid, token)
+            }
+        }
+    }
+
     fun signOut() {
         viewModelScope.launch {
             stopDriverGpsTracking()
             stopFirestoreRealtimeSync()
+            unregisterPush()
             clearCredentials()
             _currentUser.value = null
             _currentRole.value = null
@@ -1833,6 +1851,7 @@ class AppViewModel internal constructor(
 
                     stopDriverGpsTracking()
                     stopFirestoreRealtimeSync()
+                    unregisterPush()
 
                     val firestoreDeleteResult = firestoreRepository?.deleteUserAccountData(fbUser.uid)
                     if (firestoreDeleteResult?.isFailure == true) {
@@ -2006,6 +2025,7 @@ class AppViewModel internal constructor(
             _driverAssignedBusPlate.value.isNotBlank()
         if (!hasOperationalContext) return
 
+        if (!BuildConfig.DEBUG) return
         val routeProgress = DriverLocationTracker.computeRouteProgress(lat, lng)
         val remaining = 1f - routeProgress
         _progress.value = routeProgress
@@ -2382,7 +2402,7 @@ class AppViewModel internal constructor(
                 var finalStudent = newStudent
                 var photoSyncNote = ""
                 if (photoUri != null) {
-                    if (supabaseStorageRepository.isConfigured) {
+                    if (isSupabaseStorageConfigured) {
                         val uploadResult = supabaseStorageRepository.uploadImageUri(
                             context = getApplication(),
                             imageUri = photoUri,
@@ -2446,7 +2466,7 @@ class AppViewModel internal constructor(
         onComplete: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            if (supabaseStorageRepository.isConfigured) {
+            if (isSupabaseStorageConfigured) {
                 supabaseStorageRepository.uploadImageUri(
                     context = getApplication(),
                     imageUri = imageUri,
@@ -2505,7 +2525,7 @@ class AppViewModel internal constructor(
             val monthTag = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
             val csvContent = buildMonthlyTransitReportCsv()
 
-            if (supabaseStorageRepository.isConfigured) {
+            if (isSupabaseStorageConfigured) {
                 supabaseStorageRepository.uploadCsvReport(
                     fileName = "safiri-transit-report-$monthTag.csv",
                     csvContent = csvContent
@@ -2671,7 +2691,7 @@ class AppViewModel internal constructor(
             ?: _driverAssignedBusPlate.value.takeIf { it.isNotBlank() }
             ?: if (BuildConfig.DEBUG) "KDE 732X" else null
         if (resolvedDriverName.isNullOrBlank() || resolvedBusPlate.isNullOrBlank()) {
-            _rateLimitNotice.value = "SOS is unavailable until your driver and bus assignment are configured."
+            _sosNotice.value = "No verified bus assignment. Call dispatch now."
             return
         }
 
@@ -2681,42 +2701,61 @@ class AppViewModel internal constructor(
             return
         }
         _rateLimitNotice.value = null
-        _sosActive.value = true
-        val alertDetail = "CRITICAL EMERGENCY: Driver $resolvedDriverName on Bus $resolvedBusPlate triggered SOS assistance button!"
-        addAlertInternal("EMERGENCY SOS TRIGGERED", alertDetail, AlertSeverity.DANGER)
-        addInterportalMessageInternal(
-            senderName = resolvedDriverName,
-            senderRole = "DRIVER",
-            recipientRole = "ADMIN",
-            targetBusPlate = resolvedBusPlate,
-            content = alertDetail
-        )
-        SafiriNotificationManager.sendNotification(
-            context = getApplication(),
-            channelId = SafiriNotificationManager.CHANNEL_EMERGENCY,
-            notificationId = 1001,
-            title = "EMERGENCY SOS • $resolvedBusPlate",
-            body = alertDetail
-        )
+        val repo = firestoreRepository
+        val uid = firebaseAuth?.currentUser?.uid
+        if (uid == null || repo == null) {
+            if (BuildConfig.DEBUG) {
+                _sosActive.value = true
+                _sosNotice.value = "Practice SOS only. No message was sent."
+            } else _sosNotice.value = "SOS unavailable. Call dispatch now."
+            return
+        }
+        if (_currentRole.value != UserRole.DRIVER || resolvedBusPlate != _driverAssignedBusPlate.value) {
+            _sosNotice.value = "Cannot verify this route. Call dispatch now."
+            return
+        }
+        if (sosWrite?.isActive == true || _activeAlerts.value.any { it.isSos && it.busPlate == resolvedBusPlate }) return
+        _sosNotice.value = "Sending SOS. Delivery unconfirmed. Call dispatch now."
+        val id = "sos_" + java.util.UUID.randomUUID()
+        sosWrite = viewModelScope.launch {
+            val result = repo.createAlert(id, FirestoreBusAlert(
+                id = id, authorUid = uid, title = "EMERGENCY SOS TRIGGERED",
+                detail = "Driver $resolvedDriverName requests urgent assistance on bus $resolvedBusPlate.",
+                severity = "DANGER", status = "Ongoing", busPlate = resolvedBusPlate
+            ))
+            if (firebaseAuth?.currentUser?.uid != uid) return@launch
+            _sosNotice.value = when {
+                result.isFailure -> "SOS failed. Call dispatch now."
+                _activeAlerts.value.any { it.id == id } -> null
+                else -> "SOS saved. Waiting for school acknowledgement."
+            }
+        }
+    }
+
+    fun acknowledgeSos(id: String) {
+        if (_currentRole.value != UserRole.ADMIN) return
+        val uid = firebaseAuth?.currentUser?.uid ?: return
+        val repo = firestoreRepository ?: return
+        viewModelScope.launch {
+            if (repo.acknowledgeSos(id, uid).isFailure) {
+                _rateLimitNotice.value = "Acknowledgement failed. Contact the driver directly."
+            }
+        }
+    }
+
+    fun resolveSos(id: String) {
+        if (_currentRole.value != UserRole.ADMIN || _activeAlerts.value.none { it.id == id && it.isSos }) return
+        val repo = firestoreRepository ?: return
+        viewModelScope.launch {
+            if (repo.resolveAlert(id).isFailure) _rateLimitNotice.value = "Could not resolve this SOS. Retry."
+        }
     }
 
     fun dismissSOS() {
-        val sosAlertIds = _activeAlerts.value
-            .filter { it.title.contains("SOS", ignoreCase = true) }
-            .map { it.id }
-        _sosActive.value = false
-        _activeAlerts.value = _activeAlerts.value.filter { !it.title.contains("SOS", ignoreCase = true) }
-
-        val fbUid = firebaseAuth?.currentUser?.uid
-        val repo = firestoreRepository
-        if (fbUid != null && repo != null && sosAlertIds.isNotEmpty() &&
-            (_currentRole.value == UserRole.ADMIN || _currentRole.value == UserRole.DRIVER)
-        ) {
-            viewModelScope.launch {
-                sosAlertIds.forEach { alertId ->
-                    repo.resolveAlert(alertId)
-                }
-            }
+        if (BuildConfig.DEBUG && firebaseAuth?.currentUser == null) {
+            _sosActive.value = false
+            _sosNotice.value = null
+            _activeAlerts.value = _activeAlerts.value.filterNot { it.isSos }
         }
     }
 
@@ -2786,7 +2825,10 @@ class AppViewModel internal constructor(
         if (fbUid != null && repo != null && _currentRole.value == UserRole.ADMIN) {
             viewModelScope.launch {
                 if (existing == null) {
+                    // School-created records stay unlinked until a verified parent is selected.
                     repo.createStudent(newId, updatedStudent.toFirestoreStudent(parentUid = fbUid))
+                        .onSuccess { _rateLimitNotice.value = "Student added. Use Link Parent to grant access." }
+                        .onFailure { _rateLimitNotice.value = "Student could not be added. Refresh and try again." }
                 } else {
                     if (updatedStudent.assignedBusPlate.isNotBlank() && updatedStudent.assignedDriverName.isNotBlank()) {
                         repo.updateStudentBusAssignmentByAdmin(
@@ -2797,12 +2839,15 @@ class AppViewModel internal constructor(
                             dropoffStop = updatedStudent.dropoffStop
                         )
                     }
-                    repo.updateStudentParentDetailsByAdmin(
-                        studentId = newId,
-                        parentName = updatedStudent.parentName,
-                        parentEmail = updatedStudent.parentEmail,
-                        parentPhone = updatedStudent.parentPhone
-                    )
+                    if (existing.parentEmail != updatedStudent.parentEmail ||
+                        existing.parentName != updatedStudent.parentName ||
+                        existing.parentPhone != updatedStudent.parentPhone) {
+                        _students.value = _students.value.map {
+                            if (it.id == newId) it.copy(parentEmail = existing.parentEmail,
+                                parentName = existing.parentName, parentPhone = existing.parentPhone) else it
+                        }
+                        linkStudentToParent(newId, updatedStudent.parentName, updatedStudent.parentEmail, updatedStudent.parentPhone)
+                    }
                 }
             }
         }
@@ -2968,43 +3013,28 @@ class AppViewModel internal constructor(
         parentEmail: String,
         parentPhone: String
     ) {
-        var studentName = ""
-        var busPlate = ""
-        _students.value = _students.value.map { st ->
-            if (st.id == studentId) {
-                studentName = st.name
-                busPlate = st.assignedBusPlate
-                st.copy(
-                    parentName = parentName.trim(),
-                    parentEmail = parentEmail.trim().lowercase(),
-                    parentPhone = parentPhone.trim()
-                )
-            } else st
-        }
-
-        val fbUid = firebaseAuth?.currentUser?.uid
-        val repo = firestoreRepository
-        if (fbUid != null && repo != null && _currentRole.value == UserRole.ADMIN) {
-            viewModelScope.launch {
-                repo.updateStudentParentDetailsByAdmin(
-                    studentId = studentId,
-                    parentName = parentName,
-                    parentEmail = parentEmail,
-                    parentPhone = parentPhone
-                )
+        val student = _students.value.find { it.id == studentId } ?: return
+        if (BuildConfig.DEBUG && firebaseAuth?.currentUser == null) {
+            _students.value = _students.value.map { st ->
+                if (st.id == studentId) st.copy(parentName = parentName.trim(),
+                    parentEmail = parentEmail.trim().lowercase(), parentPhone = parentPhone.trim()) else st
             }
+            return
         }
-
-        if (busPlate.isNotBlank() && (_currentRole.value == UserRole.ADMIN || BuildConfig.DEBUG)) {
-            sendInterportalMessage(
-                senderName = "School Administration",
-                senderRole = "ADMIN",
-                recipientRole = "ALL",
-                targetBusPlate = busPlate,
-                studentName = studentName,
-                content = "Parent Linked: Student $studentName is now linked to parent $parentName ($parentEmail).",
-                studentId = studentId
-            )
+        if (_currentRole.value != UserRole.ADMIN) return
+        viewModelScope.launch {
+            try {
+                FirebaseFunctions.getInstance("us-central1").getHttpsCallable("staffAccess")
+                    .call(mapOf("action" to "linkParent", "studentId" to studentId,
+                        "name" to parentName.trim(), "email" to parentEmail.trim().lowercase(),
+                        "previousEmail" to student.parentEmail, "phone" to parentPhone.trim()))
+                    .await()
+                _rateLimitNotice.value = "Verified parent linked."
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _rateLimitNotice.value = "Parent link unconfirmed. Refresh and check the verified email and phone."
+            }
         }
     }
 
@@ -3229,22 +3259,31 @@ class AppViewModel internal constructor(
         val repo = firestoreRepository
         if (fbUid != null && repo != null && (_currentRole.value == UserRole.DRIVER || _currentRole.value == UserRole.ADMIN)) {
             viewModelScope.launch {
-                repo.createAlert(
-                    alertId = alertId,
+                val plates = if (_currentRole.value == UserRole.ADMIN) {
+                    _adminFleetBuses.value.map { it.plate }.filter { it.isNotBlank() }.distinct()
+                } else listOf(_driverAssignedBusPlate.value).filter { it.isNotBlank() }
+                if (plates.isEmpty()) _rateLimitNotice.value = "No assigned buses. Alert was not sent."
+                plates.forEachIndexed { index, plate ->
+                    val routeId = "${alertId}_$index"
+                    repo.createAlert(
+                    alertId = routeId,
                     alert = FirestoreBusAlert(
-                        id = alertId,
+                        id = routeId,
+                        busPlate = plate,
                         authorUid = fbUid,
                         title = newAlert.title,
                         detail = newAlert.detail,
                         severity = newAlert.severity.name,
                         status = "Ongoing"
                     )
-                )
+                    ).onFailure { _rateLimitNotice.value = "Could not send alert to $plate." }
+                }
             }
         }
     }
 
     fun dismissAlert(alertId: String) {
+        if (_activeAlerts.value.any { it.id == alertId && it.isSos }) return
         _activeAlerts.value = _activeAlerts.value.filter { it.id != alertId }
         val fbUid = firebaseAuth?.currentUser?.uid
         val repo = firestoreRepository
@@ -3410,6 +3449,16 @@ class AppViewModel internal constructor(
         val repo = firestoreRepository ?: return
         if (firebaseAuth?.currentUser == null) return
         activeFirestoreSyncKey = syncKey
+        firestoreSyncJobs += viewModelScope.launch {
+            try {
+                val token = FirebaseMessaging.getInstance().token.await()
+                if (firebaseAuth?.currentUser?.uid == uid) repo.saveDeviceMessagingToken(uid, token)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Log.w("Safiri", "Push registration unavailable")
+            }
+        }
 
         firestoreSyncJobs += repo.observeSubscription()
             .onEach(::updateSubscriptionState)
@@ -3533,7 +3582,16 @@ class AppViewModel internal constructor(
 
         var seededInitialAlerts = false
         val notifiedAlertIds = mutableSetOf<String>()
-        firestoreSyncJobs += repo.observeActiveAlerts()
+        val routes = when (role) {
+            UserRole.PARENT -> repo.observeParentRoutes(uid)
+            UserRole.DRIVER -> repo.observeDriverRoutes(uid)
+            else -> null
+        }?.catch { error ->
+            handleFirestoreError(error, OperationType.LIST, "routes")
+            emit(emptyList())
+        }?.shareIn(viewModelScope, SharingStarted.WhileSubscribed(), replay = 1)
+
+        firestoreSyncJobs += repo.observeActiveAlerts(routes)
             .onEach { remoteAlerts ->
                 val mapped = remoteAlerts.map { a ->
                     BusAlert(
@@ -3542,7 +3600,9 @@ class AppViewModel internal constructor(
                         detail = a.detail,
                         timestamp = "${a.status} • Live",
                         severity = runCatching { AlertSeverity.valueOf(a.severity) }.getOrDefault(AlertSeverity.INFO),
-                        status = a.status
+                        status = a.status,
+                        busPlate = a.busPlate,
+                        acknowledged = a.acknowledgedAt != null
                     )
                 }
                 if (!seededInitialAlerts) {
@@ -3560,19 +3620,15 @@ class AppViewModel internal constructor(
                                 context = getApplication(),
                                 channelId = channelId,
                                 notificationId = alert.id.hashCode(),
-                                title = alert.title,
-                                body = alert.detail
+                                title = if (alert.isSos) "Safiri emergency" else "Safiri bus update",
+                                body = "Open Safiri to view the alert."
                             )
                         }
                 }
-                val remoteIds = mapped.map { it.id }.toSet()
-                _activeAlerts.value = if (BuildConfig.DEBUG) {
-                    if (mapped.isEmpty()) _activeAlerts.value
-                    else mapped + _activeAlerts.value.filterNot { it.id in remoteIds }
-                } else {
-                    mapped
-                }
-                _sosActive.value = _activeAlerts.value.any { it.title.contains("SOS", ignoreCase = true) && it.status != "Resolved" }
+                val hadSos = _sosActive.value
+                _activeAlerts.value = mapped
+                _sosActive.value = mapped.any { it.isSos }
+                if (role == UserRole.DRIVER && (hadSos || _sosActive.value)) _sosNotice.value = null
             }
             .catch { error ->
                 val fsEx = error.unwrapFirestoreException()
@@ -3657,11 +3713,8 @@ class AppViewModel internal constructor(
                 .launchIn(viewModelScope)
         }
 
-        val fleetFlow = if (role == UserRole.ADMIN || role == UserRole.DRIVER) {
-            repo.observeAllFleetBuses()
-        } else {
-            repo.observeActiveFleetBuses()
-        }
+        val fleetFlow = if (routes == null) repo.observeAllFleetBuses()
+            else repo.observeAssignedFleetBuses(routes, uid.takeIf { role == UserRole.DRIVER })
 
         firestoreSyncJobs += fleetFlow
             .onEach { remoteBuses ->
@@ -3696,7 +3749,9 @@ class AppViewModel internal constructor(
                             capacity = bus.capacity.toInt(),
                             status = bus.status,
                             statusColor = statusColor,
-                            latOffset = DriverLocationTracker.computeRouteProgress(bus.lat, bus.lng),
+                            latitude = bus.lat,
+                            longitude = bus.lng,
+                            fixMillis = bus.fixAt?.toDate()?.time,
                             speed = bus.speed.toInt()
                         )
                     }
@@ -3727,15 +3782,11 @@ class AppViewModel internal constructor(
             _adminFleetBuses.value.find { it.plate.equals(plate, ignoreCase = true) }
         }
 
-        if (matchingBus != null && !_isLiveGpsTrackingActive.value) {
-            val routeProgress = matchingBus.latOffset.coerceIn(0f, 1f)
-            val remaining = 1f - routeProgress
-            _progress.value = routeProgress
-            _progressPct.value = (routeProgress * 100).toInt()
-            _distanceKm.value = DriverLocationTracker.estimateRemainingDistanceKm(routeProgress)
-            _etaMinutes.value = (15 * remaining).toInt().coerceAtLeast(1)
-            _driverSpeedKmh.value = matchingBus.speed
-        }
+        // Stop names are not coordinates. Until a route is surveyed, report
+        // only observed boarding status and measured GPS fixes.
+        if (!_isLiveGpsTrackingActive.value) _driverSpeedKmh.value = matchingBus?.speed ?: 0
+        _etaMinutes.value = 0
+        _distanceKm.value = 0f
 
         val relevantStudents = if (activePlate != null) {
             assignedStudents.filter { it.assignedBusPlate.equals(activePlate, ignoreCase = true) }
@@ -3749,30 +3800,30 @@ class AppViewModel internal constructor(
 
         if (allStopNames.isNotEmpty() && activePlate != null) {
             val parentStop = currentChild.value?.pickupStop
-            val currentPct = _progress.value
+            var nextFound = false
             val builtStops = allStopNames.mapIndexed { idx, stopName ->
-                val stopFraction = (idx + 1).toFloat() / (allStopNames.size + 0.5f)
-                val prevFraction = idx.toFloat() / (allStopNames.size + 0.5f)
-                val studentsAtStop = relevantStudents.filter { it.pickupStop.equals(stopName, ignoreCase = true) }
-                val allHandled = studentsAtStop.isNotEmpty() &&
-                    studentsAtStop.all { it.status == StudentStatus.BOARDED || it.status == StudentStatus.DROPPED_OFF }
-                val isDone = allHandled || currentPct > stopFraction
-                val isCurrent = !isDone && currentPct >= prevFraction
-                val etaForStop = ((idx + 1) * 5 * (1f - currentPct)).toInt().coerceAtLeast(1)
+                val pickups = relevantStudents.filter { it.pickupStop.trim() == stopName }
+                val dropoffs = relevantStudents.filter { it.dropoffStop.trim() == stopName }
+                val isDone = pickups.all { it.status != StudentStatus.NOT_BOARDED } &&
+                    dropoffs.all { it.status == StudentStatus.DROPPED_OFF || it.status == StudentStatus.ABSENT }
+                val isCurrent = !isDone && !nextFound
+                if (isCurrent) nextFound = true
                 RouteStop(
                     id = "stop_${idx + 1}",
                     name = stopName,
                     isCompleted = isDone,
                     isCurrent = isCurrent,
                     isPending = !isDone && !isCurrent,
-                    liveEtaMin = etaForStop,
-                    distanceMeters = (idx + 1) * 1200,
+                    liveEtaMin = 0,
+                    distanceMeters = 0,
                     isParentStop = parentStop != null && stopName.equals(parentStop, ignoreCase = true),
                     platformBay = "Stop ${idx + 1}",
                     delayNote = matchingBus?.status ?: "On Time",
                     transferConnection = "Shuttle $activePlate"
                 )
             }
+            _progress.value = builtStops.count { it.isCompleted }.toFloat() / builtStops.size
+            _progressPct.value = (_progress.value * 100).toInt()
             _routeStops.value = builtStops
             _stopsLeft.value = builtStops.count { !it.isCompleted }
             _driverNextStopName.value = builtStops.firstOrNull { it.isCurrent }?.name
@@ -3815,6 +3866,12 @@ class AppViewModel internal constructor(
         firestoreSyncJobs.forEach { it.cancel() }
         firestoreSyncJobs.clear()
         activeFirestoreSyncKey = null
+        sosWrite?.cancel()
+        sosWrite = null
+        _sosNotice.value = null
+        _sosActive.value = false
+        _activeAlerts.value = emptyList()
+        _adminFleetBuses.value = emptyList()
     }
 
     private fun setupFirebaseAuthListener() {
@@ -3852,7 +3909,13 @@ class AppViewModel internal constructor(
                 } else {
                     stopDriverGpsTracking()
                     stopFirestoreRealtimeSync()
-                    if (_currentUser.value != null) {
+                    if (!BuildConfig.DEBUG) {
+                        _currentUser.value = null
+                        _currentRole.value = null
+                        _currentUserName.value = "User"
+                        _currentUserPhone.value = ""
+                        resetData()
+                    } else if (_currentUser.value != null) {
                         viewModelScope.launch {
                             val email = _currentUser.value ?: ""
                             val user = userDao?.getUserByEmail(email)

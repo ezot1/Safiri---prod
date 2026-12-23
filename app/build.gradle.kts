@@ -164,7 +164,8 @@ dependencies {
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
-  // implementation(libs.firebase.messaging)
+  implementation("com.google.firebase:firebase-messaging")
+  implementation("com.google.android.gms:play-services-maps:19.2.0")
   implementation(libs.firebase.functions.android)
 
   // Firebase Auth with Google Sign-In requires all of the following to be uncommented together.

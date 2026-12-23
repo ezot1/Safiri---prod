@@ -83,3 +83,26 @@ test("an existing Firebase login cannot be promoted", async () => {
   assert(!records.has("drivers/parent"));
   assert(!records.has("users/parent"));
 });
+
+test("linkParent transfers access only to the verified parent account, after school confirmation", async () => {
+  const {send, accounts, records} = fixture();
+  const request = {action: "linkParent", studentId: "student1", name: "New Guardian",
+    email: "new@example.org", previousEmail: "old@example.org", phone: "0700000000"};
+  const student = {parentUid: "old", parentEmail: request.previousEmail, assignedBusPlate: "KAA 120A"};
+  records.set("students/student1", student);
+  records.set("users/new", {userId: "new", role: "PARENT"});
+  accounts.set(request.email, {uid: "new", emailVerified: false});
+  await assert.rejects(send(admin, request), {code: "failed-precondition"});
+  accounts.get(request.email).emailVerified = true;
+  await assert.rejects(send({uid:"other"}, request), {code: "permission-denied"});
+  records.get("users/new").role = "DRIVER";
+  await assert.rejects(send(admin, request), {code: "failed-precondition"});
+  assert.equal(records.get("students/student1").parentUid, "old");
+  records.get("users/new").role = "PARENT";
+  await send(admin, {...request, parentUid: "wrong"});
+  const linked = records.get("students/student1");
+  assert.equal(linked.parentUid, "new");
+  assert.equal(linked.parentEmail, request.email);
+  assert.equal(linked.assignedBusPlate, student.assignedBusPlate);
+  await assert.rejects(send(admin, request), {code: "failed-precondition"});
+});
