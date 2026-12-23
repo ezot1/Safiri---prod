@@ -71,7 +71,8 @@ fun LoginScreen(
                 viewModel.handleGoogleFirebaseUser(
                     firebaseUser = fbUser,
                     selectedRole = selectedRole,
-                    isSignUpMode = false
+                    isSignUpMode = false,
+                    automatic = true
                 ) { success, msg ->
                     if (!success) errorMessage = msg
                 }
