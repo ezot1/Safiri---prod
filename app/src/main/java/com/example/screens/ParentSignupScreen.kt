@@ -582,6 +582,7 @@ fun ParentSignupScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
+                        ParentSchoolLookup { schoolName = it }
                         // School Name Dropdown / Input
                         Text(
                             text = "SCHOOL NAME",
