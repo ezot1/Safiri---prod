@@ -80,6 +80,21 @@ service cloud.firestore {
              get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.busPlate == busPlate;
     }
 
+    // This is a lookup hint, never an access grant. Check the live student
+    // assignment on every read, including after reassignment or deletion.
+    function guardianFor(plate) {
+      let pointer = /databases/$(database)/documents/users/$(request.auth.uid)/routes/$(plate);
+      return isNonEmptyString(plate, 2, 24) &&
+             exists(pointer) &&
+             parentOwnsAssignedStudent(get(pointer).data.studentId, plate);
+    }
+
+    function isEmergency(data) {
+      return data.title == 'EMERGENCY SOS TRIGGERED' &&
+             data.severity == 'DANGER' && data.status == 'Ongoing' &&
+             isNonEmptyString(data.busPlate, 2, 24);
+    }
+
     // --- ENTITY VALIDATION BLUEPRINTS ---
 
     function isValidDriverRecord(data) {
@@ -236,6 +251,14 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
     }
 
+    match /users/{uid}/routes/{plate} {
+      allow create, update: if isSignedIn() && uid == request.auth.uid &&
+          isNonEmptyString(plate, 2, 24) &&
+          incoming().keys().hasOnly(['studentId']) &&
+          parentOwnsAssignedStudent(incoming().studentId, plate);
+      allow delete: if isSignedIn() && uid == request.auth.uid;
+    }
+
     match /users/{uid}/device_tokens/{tokenId} {
       allow read: if false;
       allow create, update: if isSignedIn() &&
@@ -338,30 +361,29 @@ service cloud.firestore {
     }
 
     match /alerts/{alertId} {
-      allow get: if isSignedIn() && hasOperationalSubscription() && isValidId(alertId) &&
-                    (existing().authorUid == request.auth.uid ||
-                     existing().status in ['Ongoing', 'Upcoming', 'Scheduled'] ||
-                     isDriver() || isAdmin());
-      allow list: if isSignedIn() && hasOperationalSubscription() &&
-                     (resource.data.status in ['Ongoing', 'Upcoming', 'Scheduled'] ||
-                      resource.data.authorUid == request.auth.uid ||
-                      isDriver() || isAdmin());
-      allow create: if isSignedIn() && hasOperationalSubscription() && isValidId(alertId) && isValidBusAlert(incoming()) &&
-                       incoming().authorUid == request.auth.uid &&
-                       incoming().keys().hasAll(['authorUid', 'title', 'detail', 'severity', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['authorUid', 'title', 'detail', 'severity', 'status', 'busPlate', 'createdAt', 'updatedAt']) &&
-                       isValidTimestamp(incoming().createdAt) &&
-                       (isAdmin() || isDriver());
-      allow update: if isSignedIn() && hasOperationalSubscription() && isValidId(alertId) && isValidBusAlert(incoming()) &&
-                       incoming().authorUid == existing().authorUid &&
-                       incoming().createdAt == existing().createdAt &&
-                       existing().status != 'Resolved' &&
-                       (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'detail', 'severity', 'status', 'busPlate', 'updatedAt'])) ||
-                         (isDriver() && existing().authorUid == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
-                       );
-      allow delete: if isSignedIn() && hasOperationalSubscription() && isValidId(alertId) && isAdmin();
+      // Safety notifications and dispatch acknowledgement remain available
+      // even when ordinary fleet operations are suspended.
+      allow get, list: if isSignedIn() &&
+          (isAdmin() || isAssignedDriverToBus(resource.data.busPlate) ||
+           guardianFor(resource.data.busPlate));
+      allow create: if isSignedIn() && isValidId(alertId) &&
+          isValidBusAlert(incoming()) && incoming().authorUid == request.auth.uid &&
+          incoming().keys().hasOnly(['authorUid', 'title', 'detail', 'severity', 'status', 'busPlate', 'createdAt', 'updatedAt']) &&
+          isValidTimestamp(incoming().createdAt) &&
+          (isAdmin() || isAssignedDriverToBus(incoming().busPlate)) &&
+          (hasOperationalSubscription() || isEmergency(incoming()));
+      allow update: if isAdmin() && isValidId(alertId) && isValidBusAlert(incoming()) &&
+          existing().status != 'Resolved' &&
+          ((isEmergency(existing()) &&
+             ((incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedAt', 'updatedAt']) &&
+               !('acknowledgedAt' in existing()) &&
+               incoming().acknowledgedBy == request.auth.uid &&
+               incoming().acknowledgedAt == request.time) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+               incoming().status == 'Resolved'))) ||
+           (hasOperationalSubscription() && !isEmergency(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])));
+      allow delete: if isAdmin() && hasOperationalSubscription() && existing().status == 'Resolved';
     }
 
     match /community_incidents/{incidentId} {
@@ -390,14 +412,10 @@ service cloud.firestore {
     }
 
     match /fleet_buses/{busId} {
-      allow get: if isSignedIn() && hasOperationalSubscription() && isValidId(busId) &&
-                    (existing().status in ['On Time', 'Delayed', 'Active'] ||
-                     existing().driverUid == request.auth.uid ||
-                     isDriver() || isAdmin());
-      allow list: if isSignedIn() && hasOperationalSubscription() &&
-                     (resource.data.status in ['On Time', 'Delayed', 'Active'] ||
-                      resource.data.driverUid == request.auth.uid ||
-                      isDriver() || isAdmin());
+      allow get, list: if isSignedIn() && hasOperationalSubscription() &&
+          (isAdmin() ||
+           (isAssignedDriverToBus(resource.data.plate) && resource.data.driverUid == request.auth.uid) ||
+           guardianFor(resource.data.plate));
       allow create: if isSignedIn() && hasOperationalSubscription() && isValidId(busId) && isValidFleetBus(incoming()) &&
                        incoming().keys().hasAll(['plate', 'driverUid', 'driverName', 'studentCount', 'occupancyCount', 'capacity', 'status', 'speed', 'lat', 'lng', 'updatedAt']) &&
                        incoming().keys().hasOnly(['plate', 'driverUid', 'driverName', 'studentCount', 'occupancyCount', 'capacity', 'status', 'speed', 'lat', 'lng', 'updatedAt']) &&
@@ -405,8 +423,13 @@ service cloud.firestore {
       allow update: if isSignedIn() && hasOperationalSubscription() && isValidId(busId) && isValidFleetBus(incoming()) &&
                        (
                          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['plate', 'driverUid', 'driverName', 'studentCount', 'occupancyCount', 'capacity', 'status', 'speed', 'lat', 'lng', 'updatedAt'])) ||
-                         (isDriver() && existing().driverUid == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['occupancyCount', 'status', 'speed', 'lat', 'lng', 'updatedAt']))
+                         (isAssignedDriverToBus(existing().plate) && existing().driverUid == request.auth.uid &&
+                          (!incoming().diff(existing()).affectedKeys().hasAny(['lat','lng','speed','fixAt']) ||
+                           (incoming().fixAt is timestamp &&
+                            incoming().fixAt <= request.time + duration.value(10, 's') &&
+                            incoming().fixAt >= request.time - duration.value(90, 's') &&
+                            (!('fixAt' in existing()) || incoming().fixAt > existing().fixAt))) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['occupancyCount', 'status', 'speed', 'lat', 'lng', 'fixAt', 'updatedAt']))
                        );
       allow delete: if isSignedIn() && hasOperationalSubscription() && isValidId(busId) && isAdmin();
     }

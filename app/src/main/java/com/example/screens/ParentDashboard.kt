@@ -248,6 +248,7 @@ fun ParentHomeTab(viewModel: AppViewModel) {
     val journeyEvents by viewModel.journeyEvents.collectAsState()
     val currentUserName by viewModel.currentUserName.collectAsState()
 
+    val fleet by viewModel.adminFleetBuses.collectAsState()
     val hasLiveRouteData = currentChild != null && stops.isNotEmpty()
     val assignedBusPlate = currentChild?.assignedBusPlate.orEmpty()
 
@@ -260,7 +261,10 @@ fun ParentHomeTab(viewModel: AppViewModel) {
             .fillMaxSize()
             .verticalScroll(parentScrollState)
     ) {
-        if (hasLiveRouteData) {
+        if (!com.example.BuildConfig.DEBUG && assignedBusPlate.isNotBlank()) {
+            com.example.components.TripLocation(fleet.filter { it.plate == assignedBusPlate },
+                Modifier.fillMaxWidth().padding(16.dp))
+        } else if (hasLiveRouteData && com.example.BuildConfig.DEBUG) {
             MapHero(
                 progressPct = progress,
                 busPlate = assignedBusPlate,
@@ -329,7 +333,7 @@ fun ParentHomeTab(viewModel: AppViewModel) {
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            if (hasLiveRouteData) {
+            if (hasLiveRouteData && com.example.BuildConfig.DEBUG) {
                 SafiriCard(testTag = "eta_card") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -401,7 +405,7 @@ fun ParentHomeTab(viewModel: AppViewModel) {
             } else {
                 SafiriCard(testTag = "eta_card") {
                     Text(
-                        text = "ETA and trip progress will appear when live route data is available.",
+                        text = "Arrival estimates are unavailable. Check the last GPS update and boarding status.",
                         color = TextSecondaryColor,
                         fontSize = 13.sp
                     )
@@ -454,7 +458,7 @@ fun ParentHomeTab(viewModel: AppViewModel) {
                         active = !isBoarded && !isArrived && !isAbsent
                     )
                     ScheduleRow(
-                        time = if (isArrived) "Completed" else "~${etaMinutes}m ETA",
+                        time = if (isArrived) "Completed" else if (etaMinutes > 0) "~${etaMinutes}m ETA" else "Pending",
                         label = "Transit to school • $school",
                         status = when {
                             isAbsent -> "Skipped"
@@ -2129,7 +2133,7 @@ fun ChildJourneyTimelineCard(
         // Step 2: En Route
         TimelineRow(
             title = "2. En Route to School",
-            subtitle = if (isArrived) "Completed route on Ngong Road" else if (isBoarded) "In transit • $etaMinutes mins to $school" else "Pending boarding",
+            subtitle = if (isArrived) "Route completed" else if (isBoarded) "In transit to $school" else "Pending boarding",
             isCompleted = isArrived,
             isActive = isBoarded,
             timeStr = if (isBoarded) "In Transit" else "Pending"
@@ -2138,7 +2142,7 @@ fun ChildJourneyTimelineCard(
         // Step 3: Arrived at School
         TimelineRow(
             title = "3. Arrived at $school",
-            subtitle = if (isArrived) "Safely checked in at school gate" else "ETA ~$etaMinutes mins",
+            subtitle = if (isArrived) "Drop-off recorded" else if (etaMinutes > 0) "ETA ~$etaMinutes mins" else "Awaiting drop-off",
             isCompleted = isArrived,
             isActive = false,
             timeStr = if (isArrived) "07:35 AM" else "Est. 07:35 AM",

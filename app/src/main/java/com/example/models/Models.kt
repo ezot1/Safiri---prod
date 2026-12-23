@@ -181,8 +181,13 @@ data class BusAlert(
     val detail: String,
     val timestamp: String,
     val severity: AlertSeverity,
-    val status: String
-)
+    val status: String,
+    val busPlate: String? = null,
+    val acknowledged: Boolean = false
+) {
+    val isSos: Boolean get() = title == "EMERGENCY SOS TRIGGERED" &&
+        severity == AlertSeverity.DANGER && status == "Ongoing"
+}
 
 data class DriverRosterItem(
     val id: String,
@@ -207,7 +212,10 @@ data class FleetBusItem(
     val latOffset: Float = 0f,
     val lngOffset: Float = 0f,
     val speed: Int = 42,
-    val signal: String = "Excellent"
+    val signal: String = "Excellent",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val fixMillis: Long? = null
 )
 
 // ==========================================

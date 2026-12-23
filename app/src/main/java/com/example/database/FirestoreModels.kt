@@ -151,6 +151,7 @@ data class FirestoreBusAlert(
     val severity: String = "INFO",
     val status: String = "Ongoing",
     val busPlate: String? = null,
+    val acknowledgedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -235,6 +236,7 @@ data class FirestoreFleetBus(
     val speed: Long = 0L,
     val lat: Double = -1.2921,
     val lng: Double = 36.8219,
+    val fixAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun toCreateMap(): Map<String, Any> {

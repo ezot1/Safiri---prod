@@ -107,19 +107,23 @@ class DriverLocationForegroundService : Service() {
         var lastTelemetrySyncMs = 0L
         try {
             DriverLocationTracker.locationUpdates(this).collect { location ->
+                val age = (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
+                if (age !in 0L..30_000L) return@collect
                 DriverLocationTracker.publishLocation(location)
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastTelemetrySyncMs >= TELEMETRY_INTERVAL_MS) {
                     lastTelemetrySyncMs = now
                     repository.updateBusLocationByDriver(
                         busId = bus.id,
+                        fixMillis = System.currentTimeMillis() - age,
                         lat = location.latitude,
                         lng = location.longitude,
                         speed = (location.speed * METERS_PER_SECOND_TO_KMH)
                             .toLong()
-                            .coerceAtLeast(0L)
+                            .coerceIn(0L, 200L)
                     ).onFailure { error ->
                         Log.e(TAG, "Failed to sync driver location to Firestore", error)
+                        DriverLocationTracker.publishTrackingError("Location upload failed. Check your connection and route assignment.")
                     }
                 }
             }

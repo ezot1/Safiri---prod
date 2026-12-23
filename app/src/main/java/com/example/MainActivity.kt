@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -78,6 +79,15 @@ class MainActivity : ComponentActivity() {
 
       MyApplicationTheme(darkTheme = darkTheme) {
         val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+        val notificationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { }
+        LaunchedEffect(currentUser) {
+          if (currentUser != null && android.os.Build.VERSION.SDK_INT >= 33 &&
+            !com.example.notifications.SafiriNotificationManager.hasNotificationPermission(this@MainActivity)) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+          }
+        }
         val currentRole by viewModel.currentRole.collectAsStateWithLifecycle()
         val subscriptionStatus by viewModel.subscriptionStatus.collectAsStateWithLifecycle()
         val showAiDialog by viewModel.showAiAssistantDialog.collectAsStateWithLifecycle()
@@ -102,7 +112,16 @@ class MainActivity : ComponentActivity() {
             if (currentUser == null || currentRole == null) {
               LoginScreen(viewModel = viewModel, modifier = modifier)
             } else if (subscriptionStatus == SubscriptionStatus.INACTIVE) {
-              AppSubscriptionInactiveScreen(viewModel = viewModel, modifier = modifier)
+              Column(modifier.fillMaxSize()) {
+                when (currentRole) {
+                  UserRole.DRIVER -> com.example.screens.DriverEmergency(viewModel, showButton = true)
+                  UserRole.ADMIN -> com.example.screens.AdminSOSResolutionBanner(viewModel)
+                  else -> Unit
+                }
+                Box(Modifier.weight(1f)) {
+                  AppSubscriptionInactiveScreen(viewModel = viewModel, modifier = Modifier.fillMaxSize())
+                }
+              }
             } else {
               when (currentRole) {
                 UserRole.PARENT -> ParentDashboard(viewModel = viewModel, modifier = modifier)

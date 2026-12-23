@@ -418,7 +418,9 @@ fun AdminMapViewTab(
             Pair(it.latOffset, it.lngOffset)
         }
 
-        if (activeBuses.isNotEmpty()) {
+        if (!com.example.BuildConfig.DEBUG) {
+            com.example.components.TripLocation(activeBuses, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        } else if (activeBuses.isNotEmpty()) {
             MapHero(
                 progressPct = 0f,
                 isMultipleBuses = true,
@@ -513,7 +515,7 @@ fun AdminMapViewTab(
                 SummaryLabelRow("Active Shuttles Online", "${activeBuses.size} / ${fleetBuses.size}")
                 SummaryLabelRow("Average Speed Across Fleet", "${"%.1f".format(avgSpeed)} km/h")
                 SummaryLabelRow("Fleet Occupancy", "$totalAboard / $totalCapacity seats ($occupancyPct%)")
-                SummaryLabelRow("GPS Telemetry Status", if (activeBuses.isNotEmpty()) "Synced Live" else "Awaiting Bus Dispatch")
+                SummaryLabelRow("GPS updates", "See times above")
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -2004,8 +2006,8 @@ fun ActiveRouteSidebarItem(
 
 @Composable
 fun AdminSOSResolutionBanner(viewModel: AppViewModel) {
-    val sosActive by viewModel.sosActive.collectAsState()
-    if (sosActive) {
+    val alerts by viewModel.activeAlerts.collectAsState()
+    alerts.filter { it.isSos }.forEach { alert ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2023,17 +2025,20 @@ fun AdminSOSResolutionBanner(viewModel: AppViewModel) {
                     Icon(Icons.Filled.Warning, contentDescription = "SOS", tint = RedAccent, modifier = Modifier.size(24.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
-                        Text("CRITICAL DRIVER SOS TRIGGERED", color = RedAccent, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                        Text("Emergency SOS is active. Review the alert and contact the assigned driver.", color = TextPrimaryColor, fontSize = 11.sp)
+                        Text("SOS • ${alert.busPlate.orEmpty()}", color = RedAccent, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                        Text(alert.detail, color = TextPrimaryColor, fontSize = 11.sp)
                     }
                 }
                 Button(
-                    onClick = { viewModel.dismissSOS() },
+                    onClick = {
+                        if (alert.acknowledged) viewModel.resolveSos(alert.id)
+                        else viewModel.acknowledgeSos(alert.id)
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = RedAccent),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("Resolve SOS", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(if (alert.acknowledged) "Resolve SOS" else "Acknowledge", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -23,7 +23,7 @@ const {
 
 const DATABASE_ID =
   "ai-studio-android-safiri-50dfd15d-a4b4-46df-a41c-15b322f89f7e";
-const FCM_BATCH_SIZE = 500;
+const { recipients, deliver } = require("./route-delivery");
 
 if (getApps().length === 0) {
   initializeApp();
@@ -39,81 +39,29 @@ exports.notifyOnActiveAlert = onDocumentCreated(
     retry: true,
   },
   async (event) => {
-    const alert = event.data?.data();
+    // Retries must not revive a resolved emergency.
+    const current = await event.data.ref.get();
+    const alert = current.data();
     const message = createActiveAlertMessage(event.params.alertId, alert);
     if (!message) return;
 
-    const tokenSnapshot = await database.collectionGroup("device_tokens").get();
-    const tokenReferences = new Map();
-    for (const tokenDocument of tokenSnapshot.docs) {
-      const token = tokenDocument.get("token");
-      if (typeof token !== "string" || token.length === 0) continue;
-      const references = tokenReferences.get(token) ?? [];
-      references.push(tokenDocument.ref);
-      tokenReferences.set(token, references);
-    }
-
-    const tokens = [...tokenReferences.keys()];
-    if (tokens.length === 0) {
-      logger.info("No registered devices for active bus alert", {
-        alertId: event.params.alertId,
-      });
-    }
-
-    const failedTokenReferences = [];
-    let hasTransientFailure = false;
-    for (let offset = 0; offset < tokens.length; offset += FCM_BATCH_SIZE) {
-      const batchTokens = tokens.slice(offset, offset + FCM_BATCH_SIZE);
-      const response = await getMessaging().sendEachForMulticast({
-        tokens: batchTokens,
-        ...message,
-      });
-
-      response.responses.forEach((result, index) => {
-        if (result.success) return;
-        const code = result.error?.code;
-        if (
-          code === "messaging/registration-token-not-registered" ||
-          code === "messaging/invalid-registration-token"
-        ) {
-          failedTokenReferences.push(...tokenReferences.get(batchTokens[index]));
-        } else {
-          hasTransientFailure = true;
-          logger.error("FCM delivery failed for an active bus alert", {
-            alertId: event.params.alertId,
-            errorCode: code ?? "unknown",
-          });
-        }
-      });
-    }
-
-    for (
-      let offset = 0;
-      offset < failedTokenReferences.length;
-      offset += FCM_BATCH_SIZE
-    ) {
-      const batch = database.batch();
-      failedTokenReferences
-        .slice(offset, offset + FCM_BATCH_SIZE)
-        .forEach((reference) => batch.delete(reference));
-      await batch.commit();
-    }
+    const { audience, parents } = await recipients(database, alert);
+    const devices = await deliver(database, getMessaging(), audience, message.data);
+    if (!devices) logger.warn("No registered recipients for alert", { alertId: event.params.alertId });
 
     if (
       process.env.SMS_WEBHOOK_URL?.trim() ||
       process.env.WHATSAPP_WEBHOOK_URL?.trim()
     ) {
-      const parentsSnap = await database
-        .collection("users")
-        .where("role", "==", "PARENT")
-        .get();
       const alertText = formatTransitBridgeMessage({
         eventType: "BUS_ALERT",
         busPlate: alert?.busPlate,
         alertTitle: alert?.title,
         detail: alert?.detail,
       });
-      for (const parentDoc of parentsSnap.docs) {
+      for (const uid of parents) {
+        const parentDoc = await database.collection("users").doc(uid).get();
+        if (!parentDoc.exists || parentDoc.get("role") !== "PARENT") continue;
         const parentData = parentDoc.data();
         const channel = normalizeChannel(parentData.notificationChannel);
         if (!shouldDeliverViaSms(channel) && !shouldDeliverViaWhatsapp(channel)) {
@@ -132,15 +80,7 @@ exports.notifyOnActiveAlert = onDocumentCreated(
       }
     }
 
-    if (hasTransientFailure) {
-      throw new Error("One or more active bus alert notifications could not be delivered.");
-    }
-
-    logger.info("Delivered active bus alert notification", {
-      alertId: event.params.alertId,
-      deviceCount: tokens.length,
-      invalidTokenCount: failedTokenReferences.length,
-    });
+    logger.info("Alert dispatch attempted", { alertId: event.params.alertId, devices });
   },
 );
 
@@ -160,6 +100,10 @@ exports.notifyParentOnStudentStatusChange = onDocumentUpdated(
     if (!["BOARDED", "DROPPED_OFF", "ABSENT"].includes(after.status)) return;
 
     const parentUid = typeof after.parentUid === "string" ? after.parentUid : "";
+    // Skip stale retries after a change of guardian or boarding status.
+    if (!parentUid || parentUid.includes("/")) return;
+    const current = await event.data.after.ref.get();
+    if (!current.exists || current.get("parentUid") !== parentUid || current.get("status") !== after.status) return;
     let channel = "PUSH";
     let parentPhone = after.parentPhone;
 
@@ -174,35 +118,9 @@ exports.notifyParentOnStudentStatusChange = onDocumentUpdated(
       }
 
       if (channel === "PUSH" || channel === "ALL") {
-        const tokenDocs = await database
-          .collection("users")
-          .doc(parentUid)
-          .collection("device_tokens")
-          .get();
-        const tokens = tokenDocs.docs
-          .map((doc) => doc.get("token"))
-          .filter((token) => typeof token === "string" && token.length > 0);
-        if (tokens.length > 0) {
-          await getMessaging().sendEachForMulticast({
-            tokens: tokens.slice(0, FCM_BATCH_SIZE),
-            notification: {
-              title: "Safiri transit update",
-              body: "Student boarding status updated. Open Safiri for details.",
-            },
-            data: {
-              type: "student_status",
-              studentId: event.params.studentId,
-              status: after.status,
-            },
-            android: {
-              priority: "high",
-              notification: {
-                channelId: "safiri_boarding_alerts",
-                tag: `student_${event.params.studentId}`,
-              },
-            },
-          });
-        }
+        await deliver(database, getMessaging(), [parentUid], {
+          type: "student_status", eventId: event.id,
+        });
       }
     }
 
