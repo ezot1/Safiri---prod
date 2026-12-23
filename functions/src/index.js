@@ -235,4 +235,12 @@ exports.refreshSubscriptionPayment = refreshSubscriptionPayment;
 exports.startSubscriptionPayment = startSubscriptionPayment;
 exports.updateSubscriptionExpiry = updateSubscriptionExpiry;
 
-exports.staffAccess = require("./staff-access")(database);
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
+exports.staffAccess = onCall(
+  { region: "us-central1", enforceAppCheck: true, maxInstances: 5 },
+  require("./staff-access")(database, {
+    auth: require("firebase-admin/auth").getAuth(),
+    stamp: () => require("firebase-admin/firestore").FieldValue.serverTimestamp(),
+    HttpsError,
+  }),
+);
