@@ -234,3 +234,5 @@ exports.mpesaPaymentCallback = mpesaPaymentCallback;
 exports.refreshSubscriptionPayment = refreshSubscriptionPayment;
 exports.startSubscriptionPayment = startSubscriptionPayment;
 exports.updateSubscriptionExpiry = updateSubscriptionExpiry;
+
+exports.staffAccess = require("./staff-access")(database);
