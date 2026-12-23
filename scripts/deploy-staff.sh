@@ -14,7 +14,7 @@ node - "$work" <<'JS'
 const fs = require("node:fs");
 const target = process.argv[2];
 const database = require("./firebase.json").firestore[0].database;
-const source = fs.readFileSync("functions/src/index.js", "utf8");
+const source = fs.readFileSync("functions/src/safety.js", "utf8");
 const start = source.indexOf("const { onCall, HttpsError }");
 if (start < 0 || !source.slice(start).includes("exports.staffAccess =")) throw Error("Missing callable");
 fs.writeFileSync(target+"/functions/src/index.js",

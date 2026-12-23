@@ -545,7 +545,10 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     // by itself. A fresh assignment automatically replaces an obsolete pointer.
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeParentRoutes(uid: String): Flow<List<String>> =
-        observeStudentsForParent(uid)
+        db.collection(COLLECTION_STUDENTS).whereEqualTo("parentUid", uid)
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
+            .map { it.toObjects(FirestoreStudent::class.java) }
             .map { students -> students.filter { it.assignedBusPlate.isNotBlank() && '/' !in it.assignedBusPlate }
                 .associate { it.assignedBusPlate to it.id } }
             .distinctUntilChanged()
@@ -554,9 +557,15 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                     emit(emptyList())
                     val routes = mutableListOf<String>()
                     for ((plate, id) in assignments) {
-                        db.collection(COLLECTION_USERS).document(uid).collection("routes").document(plate)
-                            .set(mapOf("studentId" to id)).awaitResult()
-                        routes.add(plate)
+                        try {
+                            db.collection(COLLECTION_USERS).document(uid).collection("routes").document(plate)
+                                .set(mapOf("studentId" to id)).awaitResult()
+                            routes.add(plate)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            handleFirestoreError(error, OperationType.UPDATE, "routes")
+                        }
                     }
                     emit(routes)
                 }
@@ -754,7 +763,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
 
     fun observeAllFleetBuses(): Flow<List<FirestoreFleetBus>> =
         db.collection(COLLECTION_FLEET_BUSES)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreFleetBus::class.java,

@@ -453,6 +453,10 @@ test("Students: Parent can create/query own child, cannot run unfiltered list or
     });
   });
 
+  // Parent transfers require a verified server-side lookup, even for admins.
+  await assertFails(adminDb.doc("students/st_alice_1").update({
+    parentUid: PARENT_BOB, parentEmail: "bob@example.org", updatedAt: serverTimestamp()
+  }));
   // Query aligned with rule
   await assertSucceeds(
     aliceDb.collection("students").where("parentUid", "==", PARENT_ALICE).get()
@@ -729,6 +733,12 @@ test("Messages, alerts, incidents & fleet buses enforce RBAC and bounded queries
       updatedAt: serverTimestamp(),
     })
   );
+  await assertFails(driverDb.doc("fleet_buses/bus_732x").update({
+    lat: -1.284, fixAt: new Date(Date.now() - 180000), updatedAt: serverTimestamp()
+  }));
+  await assertFails(driverDb.doc("fleet_buses/bus_732x").update({
+    lat: -1.284, fixAt: new Date(Date.now() + 180000), updatedAt: serverTimestamp()
+  }));
   await assertFails(
     aliceDb.collection("fleet_buses").doc("bus_732x").update({
       status: "Delayed",

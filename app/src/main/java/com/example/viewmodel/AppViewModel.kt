@@ -153,8 +153,10 @@ class AppViewModel internal constructor(
         SupabaseStorageRepository()
     }
 
+    // The optional bucket currently returns permanent public URLs. Keep
+    // minors' thumbnails and reports in restricted Firestore in release builds.
     val isSupabaseStorageConfigured: Boolean
-        get() = supabaseStorageRepository.isConfigured
+        get() = BuildConfig.DEBUG && supabaseStorageRepository.isConfigured
 
     val isCloudStorageReady: Boolean
         get() = isSupabaseStorageConfigured || isFirestoreEnabled
@@ -2400,7 +2402,7 @@ class AppViewModel internal constructor(
                 var finalStudent = newStudent
                 var photoSyncNote = ""
                 if (photoUri != null) {
-                    if (supabaseStorageRepository.isConfigured) {
+                    if (isSupabaseStorageConfigured) {
                         val uploadResult = supabaseStorageRepository.uploadImageUri(
                             context = getApplication(),
                             imageUri = photoUri,
@@ -2464,7 +2466,7 @@ class AppViewModel internal constructor(
         onComplete: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            if (supabaseStorageRepository.isConfigured) {
+            if (isSupabaseStorageConfigured) {
                 supabaseStorageRepository.uploadImageUri(
                     context = getApplication(),
                     imageUri = imageUri,
@@ -2523,7 +2525,7 @@ class AppViewModel internal constructor(
             val monthTag = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
             val csvContent = buildMonthlyTransitReportCsv()
 
-            if (supabaseStorageRepository.isConfigured) {
+            if (isSupabaseStorageConfigured) {
                 supabaseStorageRepository.uploadCsvReport(
                     fileName = "safiri-transit-report-$monthTag.csv",
                     csvContent = csvContent
@@ -2823,7 +2825,10 @@ class AppViewModel internal constructor(
         if (fbUid != null && repo != null && _currentRole.value == UserRole.ADMIN) {
             viewModelScope.launch {
                 if (existing == null) {
+                    // School-created records stay unlinked until a verified parent is selected.
                     repo.createStudent(newId, updatedStudent.toFirestoreStudent(parentUid = fbUid))
+                        .onSuccess { _rateLimitNotice.value = "Student added. Use Link Parent to grant access." }
+                        .onFailure { _rateLimitNotice.value = "Student could not be added. Refresh and try again." }
                 } else {
                     if (updatedStudent.assignedBusPlate.isNotBlank() && updatedStudent.assignedDriverName.isNotBlank()) {
                         repo.updateStudentBusAssignmentByAdmin(
@@ -2834,12 +2839,15 @@ class AppViewModel internal constructor(
                             dropoffStop = updatedStudent.dropoffStop
                         )
                     }
-                    repo.updateStudentParentDetailsByAdmin(
-                        studentId = newId,
-                        parentName = updatedStudent.parentName,
-                        parentEmail = updatedStudent.parentEmail,
-                        parentPhone = updatedStudent.parentPhone
-                    )
+                    if (existing.parentEmail != updatedStudent.parentEmail ||
+                        existing.parentName != updatedStudent.parentName ||
+                        existing.parentPhone != updatedStudent.parentPhone) {
+                        _students.value = _students.value.map {
+                            if (it.id == newId) it.copy(parentEmail = existing.parentEmail,
+                                parentName = existing.parentName, parentPhone = existing.parentPhone) else it
+                        }
+                        linkStudentToParent(newId, updatedStudent.parentName, updatedStudent.parentEmail, updatedStudent.parentPhone)
+                    }
                 }
             }
         }
@@ -3005,43 +3013,28 @@ class AppViewModel internal constructor(
         parentEmail: String,
         parentPhone: String
     ) {
-        var studentName = ""
-        var busPlate = ""
-        _students.value = _students.value.map { st ->
-            if (st.id == studentId) {
-                studentName = st.name
-                busPlate = st.assignedBusPlate
-                st.copy(
-                    parentName = parentName.trim(),
-                    parentEmail = parentEmail.trim().lowercase(),
-                    parentPhone = parentPhone.trim()
-                )
-            } else st
-        }
-
-        val fbUid = firebaseAuth?.currentUser?.uid
-        val repo = firestoreRepository
-        if (fbUid != null && repo != null && _currentRole.value == UserRole.ADMIN) {
-            viewModelScope.launch {
-                repo.updateStudentParentDetailsByAdmin(
-                    studentId = studentId,
-                    parentName = parentName,
-                    parentEmail = parentEmail,
-                    parentPhone = parentPhone
-                )
+        val student = _students.value.find { it.id == studentId } ?: return
+        if (BuildConfig.DEBUG && firebaseAuth?.currentUser == null) {
+            _students.value = _students.value.map { st ->
+                if (st.id == studentId) st.copy(parentName = parentName.trim(),
+                    parentEmail = parentEmail.trim().lowercase(), parentPhone = parentPhone.trim()) else st
             }
+            return
         }
-
-        if (busPlate.isNotBlank() && (_currentRole.value == UserRole.ADMIN || BuildConfig.DEBUG)) {
-            sendInterportalMessage(
-                senderName = "School Administration",
-                senderRole = "ADMIN",
-                recipientRole = "ALL",
-                targetBusPlate = busPlate,
-                studentName = studentName,
-                content = "Parent Linked: Student $studentName is now linked to parent $parentName ($parentEmail).",
-                studentId = studentId
-            )
+        if (_currentRole.value != UserRole.ADMIN) return
+        viewModelScope.launch {
+            try {
+                FirebaseFunctions.getInstance("us-central1").getHttpsCallable("staffAccess")
+                    .call(mapOf("action" to "linkParent", "studentId" to studentId,
+                        "name" to parentName.trim(), "email" to parentEmail.trim().lowercase(),
+                        "previousEmail" to student.parentEmail, "phone" to parentPhone.trim()))
+                    .await()
+                _rateLimitNotice.value = "Verified parent linked."
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _rateLimitNotice.value = "Parent link unconfirmed. Refresh and check the verified email and phone."
+            }
         }
     }
 
@@ -3916,7 +3909,13 @@ class AppViewModel internal constructor(
                 } else {
                     stopDriverGpsTracking()
                     stopFirestoreRealtimeSync()
-                    if (_currentUser.value != null) {
+                    if (!BuildConfig.DEBUG) {
+                        _currentUser.value = null
+                        _currentRole.value = null
+                        _currentUserName.value = "User"
+                        _currentUserPhone.value = ""
+                        resetData()
+                    } else if (_currentUser.value != null) {
                         viewModelScope.launch {
                             val email = _currentUser.value ?: ""
                             val user = userDao?.getUserByEmail(email)

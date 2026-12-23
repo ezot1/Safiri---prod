@@ -307,7 +307,7 @@ service cloud.firestore {
                        ]) &&
                        isValidTimestamp(incoming().createdAt) &&
                        (
-                         isAdmin() ||
+                         (isAdmin() && incoming().parentUid == request.auth.uid) ||
                          (incoming().parentUid == request.auth.uid &&
                           incoming().status == 'NOT_BOARDED' &&
                           incoming().assignedBusPlate == '' &&
@@ -317,7 +317,8 @@ service cloud.firestore {
       allow update: if isSignedIn() && hasOperationalSubscription() && isValidId(studentId) && isValidStudent(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         isAdmin() ||
+                         (isAdmin() && !incoming().diff(existing()).affectedKeys()
+                            .hasAny(['parentUid', 'parentEmail', 'parentName', 'parentPhone'])) ||
                          (existing().parentUid == request.auth.uid &&
                           incoming().parentUid == existing().parentUid &&
                           incoming().status in ['NOT_BOARDED', 'ABSENT'] &&
@@ -422,7 +423,10 @@ service cloud.firestore {
                        isAdmin();
       allow update: if isSignedIn() && hasOperationalSubscription() && isValidId(busId) && isValidFleetBus(incoming()) &&
                        (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['plate', 'driverUid', 'driverName', 'studentCount', 'occupancyCount', 'capacity', 'status', 'speed', 'lat', 'lng', 'updatedAt'])) ||
+                         (isAdmin() && (!('fixAt' in incoming()) ||
+                            (incoming().fixAt == existing().fixAt &&
+                             !incoming().diff(existing()).affectedKeys().hasAny(['plate', 'driverUid', 'lat', 'lng']))) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['plate', 'driverUid', 'driverName', 'studentCount', 'occupancyCount', 'capacity', 'status', 'speed', 'lat', 'lng', 'fixAt', 'updatedAt'])) ||
                          (isAssignedDriverToBus(existing().plate) && existing().driverUid == request.auth.uid &&
                           (!incoming().diff(existing()).affectedKeys().hasAny(['lat','lng','speed','fixAt']) ||
                            (incoming().fixAt is timestamp &&

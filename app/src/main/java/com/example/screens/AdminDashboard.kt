@@ -2627,7 +2627,7 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
             title = { Text("Link Parent to ${student.name}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimaryColor) },
             text = {
                 Column {
-                    Text("Link or update parent contact details for student ID: ${student.id}", fontSize = 11.sp, color = TextSecondaryColor)
+                    Text("Confirm guardianship with your school first. Linking transfers access to the verified parent email below.", fontSize = 11.sp, color = TextSecondaryColor)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = editParentNameInput,
@@ -2669,7 +2669,7 @@ fun AdminStudentInterconnectionCard(viewModel: AppViewModel) {
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PurpleAccent)
                 ) {
-                    Text("Save & Link Parent", color = Color.White)
+                    Text("Confirm parent access", color = Color.White)
                 }
             },
             dismissButton = {

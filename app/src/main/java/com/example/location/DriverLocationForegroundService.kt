@@ -123,7 +123,8 @@ class DriverLocationForegroundService : Service() {
                             .coerceIn(0L, 200L)
                     ).onFailure { error ->
                         Log.e(TAG, "Failed to sync driver location to Firestore", error)
-                        DriverLocationTracker.publishTrackingError("Location upload failed. Check your connection and route assignment.")
+                        failTracking("Location upload failed. Check your connection and route assignment.")
+                        return
                     }
                 }
             }
