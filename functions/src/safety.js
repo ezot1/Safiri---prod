@@ -29,7 +29,7 @@ exports.notifyOnActiveAlert = onDocumentCreated(
     database: DATABASE_ID,
     region: "europe-west1",
     maxInstances: 10,
-    retry: true,
+    retry: false,
   },
   async (event) => {
     // Retries must not revive a resolved emergency.
@@ -39,7 +39,8 @@ exports.notifyOnActiveAlert = onDocumentCreated(
     if (!message) return;
 
     const { audience, parents } = await recipients(database, alert);
-    const devices = await deliver(database, getMessaging(), audience, message.data);
+    const { sent: devices, failed } = await deliver(database, getMessaging(), audience, message.data);
+    if (failed) logger.error("Alert push failures", { failed });
     if (!devices) logger.warn("No registered recipients for alert", { alertId: event.params.alertId });
 
     if (
@@ -83,7 +84,7 @@ exports.notifyParentOnStudentStatusChange = onDocumentUpdated(
     database: DATABASE_ID,
     region: "europe-west1",
     maxInstances: 10,
-    retry: true,
+    retry: false,
   },
   async (event) => {
     const before = event.data?.before?.data();
@@ -102,9 +103,10 @@ exports.notifyParentOnStudentStatusChange = onDocumentUpdated(
     const channel = normalizeChannel(parentDoc.get("notificationChannel"));
     const parentPhone = parentDoc.get("phone") || current.get("parentPhone");
     if (channel === "PUSH" || channel === "ALL") {
-      await deliver(database, getMessaging(), [parentUid], {
+      const result = await deliver(database, getMessaging(), [parentUid], {
         type: "student_status", eventId: event.id,
       });
+      if (result.failed) logger.error("Student push failures", { failed: result.failed });
     }
 
     if (shouldDeliverViaSms(channel) || shouldDeliverViaWhatsapp(channel)) {

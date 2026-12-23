@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 project=gen-lang-client-0802338314
 db=ai-studio-android-safiri-50dfd15d-a4b4-46df-a41c-15b322f89f7e
 case "${1:-}" in
-  --check|--deploy) ;;
-  *) echo "Specify --check or --deploy" >&2; exit 2 ;;
+  --check|--deploy|--functions-only) ;;
+  *) echo "Specify --check, --deploy or --functions-only" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -33,4 +33,6 @@ for (const key of ["notifyOnActiveAlert", "notifyParentOnStudentStatusChange"]) 
 }
 JS
 if [[ $1 = --check ]]; then echo "Safety deployment package verified."; exit 0; fi
-npx --yes firebase-tools@latest deploy --project "$project" --only "firestore:rules,functions:staffAccess,functions:notifyOnActiveAlert,functions:notifyParentOnStudentStatusChange"
+targets="functions:staffAccess,functions:notifyOnActiveAlert,functions:notifyParentOnStudentStatusChange"
+if [[ $1 = --deploy ]]; then targets="firestore:rules,$targets"; fi
+npx --yes firebase-tools@latest deploy --project "$project" --only "$targets"
