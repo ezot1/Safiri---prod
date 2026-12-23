@@ -55,6 +55,10 @@ jobs:
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Safiri Test"
           fi
+          if [ ! -f app/google-services.json ]; then
+            mkdir -p app/src/debug/res/values
+            echo '<resources><string name="app_name">Safiri Preview</string></resources>' > app/src/debug/res/values/preview.xml
+          fi
           ./gradlew :app:assembleDebug --no-daemon
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose "$apk"
