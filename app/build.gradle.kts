@@ -113,7 +113,13 @@ android {
         signingConfig = signingConfigs.getByName("debugConfig")
       }
     }
-    debug { signingConfig = signingConfigs.getByName("debugConfig") }
+    debug {
+      signingConfig = signingConfigs.getByName("debugConfig")
+      if (!file("google-services.json").exists()) {
+        applicationIdSuffix = ".preview"
+        versionNameSuffix = "-preview"
+      }
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
