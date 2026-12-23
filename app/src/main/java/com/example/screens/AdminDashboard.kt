@@ -568,6 +568,7 @@ fun AdminDriversTab(
             }
         }
 
+        StaffManagement(drivers = true)
         // Driver Roster card
         SafiriCard(testTag = "drivers_roster_card") {
             Row(
@@ -1095,6 +1096,7 @@ fun AdminSettingsTab(
     ) {
         Spacer(modifier = Modifier.height(16.dp))
 
+        StaffManagement(drivers = false, owner = viewModel.isPlatformOwner)
         // Avatar
         Box(
             modifier = Modifier
