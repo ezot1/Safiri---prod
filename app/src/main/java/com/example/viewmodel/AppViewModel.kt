@@ -113,6 +113,11 @@ class AppViewModel internal constructor(
         }
     }
 
+    val isPlatformOwner: Boolean
+        get() = firebaseAuth?.currentUser?.let {
+            it.isEmailVerified && it.email?.lowercase() == CHIEF_ADMIN_EMAIL
+        } == true
+
     val isFirebaseAuthEnabled: Boolean
         get() = firebaseAuth != null
 
