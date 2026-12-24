@@ -1091,3 +1091,36 @@ test("A revoked admin loses roster updates and staff-only collections", async ()
   await assertFails(admin.doc("drivers/" + DRIVER_ERICK).update({active:false}));
   await assertFails(admin.collection("subscriptions/main/invoices").get());
 });
+
+test("Open staff sessions receive changes to their own approval records", async () => {
+  const assert = require("node:assert/strict");
+  for (const [uid, collection] of [[DRIVER_ERICK, "drivers"], [ADMIN_CHIEF, "admins"]]) {
+    const ref = session(uid).doc(collection + "/" + uid);
+    const changes = [];
+    let close;
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Approval listener timed out")), 10000);
+        const finish = error => {
+          clearTimeout(timer);
+          if (error) reject(error);
+          else resolve();
+        };
+        close = ref.onSnapshot(snapshot => {
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          const active = collection === "drivers" ? snapshot.get("active") === true : snapshot.exists;
+          changes.push(active);
+          if (changes.length === 1) {
+            testEnv.withSecurityRulesDisabled(ctx => {
+              const grant = ctx.firestore().doc(ref.path);
+              return collection === "drivers" ? grant.update({active: false}) : grant.delete();
+            }).catch(finish);
+          } else if (!active) finish();
+        }, finish);
+      });
+      assert.deepEqual(changes, [true, false]);
+    } finally {
+      close?.();
+    }
+  }
+});
