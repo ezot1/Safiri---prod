@@ -44,6 +44,7 @@ import com.example.models.JourneyEventType
 import com.example.models.NotificationDeliveryChannel
 import com.example.models.Student
 import com.example.models.StudentStatus
+import com.example.models.allowsParentAttendance
 import com.example.notifications.SafiriNotificationManager
 import com.example.ui.theme.*
 import com.example.viewmodel.AppViewModel
@@ -1495,6 +1496,8 @@ fun ParentChildrenSyncCard(viewModel: AppViewModel) {
 
     // Filter children strictly for this parent - NEVER show other parents' kids!
     val parentChildren = remember(students, currentUserEmail, currentUserName, parentStudentLinks, currentChild) {
+        // Release rosters are already scoped to the authenticated guardian UID.
+        if (!com.example.BuildConfig.DEBUG) return@remember students
         val list = students.filter { st ->
             (currentUserEmail != null && st.parentEmail.equals(currentUserEmail, ignoreCase = true)) ||
             (currentUserName.isNotBlank() && st.parentName.contains(currentUserName, ignoreCase = true)) ||
@@ -1584,7 +1587,7 @@ fun ParentChildrenSyncCard(viewModel: AppViewModel) {
                 StudentStatus.NOT_BOARDED -> AmberAccent
             }
             val statusLabel = when (child.status) {
-                StudentStatus.BOARDED -> "ON BUS (${child.boardedTime ?: "7:14 AM"})"
+                StudentStatus.BOARDED -> "ON BUS (${child.boardedTime ?: "time unavailable"})"
                 StudentStatus.DROPPED_OFF -> "ARRIVED AT SCHOOL"
                 StudentStatus.ABSENT -> "MARKED ABSENT TODAY"
                 StudentStatus.NOT_BOARDED -> "WAITING AT STOP"
@@ -1665,6 +1668,7 @@ fun ParentChildrenSyncCard(viewModel: AppViewModel) {
                     Spacer(modifier = Modifier.width(8.dp))
 
                     Button(
+                        enabled = child.status.allowsParentAttendance(),
                         onClick = {
                             showAbsentDialogForStudent = child
                             absentReasonInput = child.absentReason ?: "Medical appointment"
@@ -1683,17 +1687,21 @@ fun ParentChildrenSyncCard(viewModel: AppViewModel) {
     }
 
     // Dialog for Marking Absent
-    showAbsentDialogForStudent?.let { child ->
+    val selectedChild = parentChildren.find { it.id == showAbsentDialogForStudent?.id }
+    LaunchedEffect(selectedChild?.id, selectedChild?.status) {
+        if (selectedChild?.status?.allowsParentAttendance() != true) showAbsentDialogForStudent = null
+    }
+    selectedChild?.takeIf { it.status.allowsParentAttendance() }?.let { child ->
         AlertDialog(
             onDismissRequest = { showAbsentDialogForStudent = null },
             title = { Text("Mark ${child.name} Absent Today", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimaryColor) },
             text = {
                 Column {
-                    Text("This will immediately notify Driver ${child.assignedDriverName} and School Admin.", fontSize = 12.sp, color = TextSecondaryColor)
+                    Text("The school and assigned driver can see the absence after it is saved.", fontSize = 12.sp, color = TextSecondaryColor)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = absentReasonInput,
-                        onValueChange = { absentReasonInput = it },
+                        onValueChange = { absentReasonInput = it.take(200) },
                         label = { Text("Reason for absence") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()

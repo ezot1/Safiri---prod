@@ -2,6 +2,15 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Access model for one school per database
+    // users/{uid} holds a portal label, never an independent staff grant.
+    // admins/{uid} and drivers/{uid} authorize staff. Drivers need an active
+    // assignment. The verified platform owner can bootstrap the admin portal.
+    // students/{id} binds a guardian UID to a bus plate. users/{uid}/routes
+    // references that assignment for alerts and fleet_buses. Device tokens
+    // are private. Subscription, invoice and staff approvals are server-owned.
+    // Collection validators below define required fields and write limits.
+
     // Global Safety Net: Default-deny all unconfigured paths
     match /{document=**} {
       allow read, write: if false;
@@ -228,8 +237,18 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(uid) && isAdmin();
     }
 
+    // First-time registrations need to check for a missing profile. An old
+    // staff profile must not reopen a portal after its authorization expires.
+    function ownPortal(uid) {
+      return request.auth.uid == uid && (
+        resource == null ||
+        existing().role == 'PARENT' ||
+        (existing().role == 'DRIVER' && isActiveDriver())
+      );
+    }
+
     match /users/{uid} {
-      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(uid) && (isAdmin() || ownPortal(uid));
       allow list: if isAdmin();
       allow create: if isSignedIn() && isValidId(uid) && isValidUserProfile(incoming()) &&
                        request.auth.uid == uid &&
@@ -237,17 +256,15 @@ service cloud.firestore {
                        incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'phone', 'notificationChannel', 'createdAt', 'updatedAt']) &&
                        isValidTimestamp(incoming().createdAt) &&
-                       (incoming().role == 'PARENT' || isAdmin());
+                       ((incoming().role == 'PARENT' && !isDriver()) ||
+                        (incoming().role == 'ADMIN' && isAdmin()));
       allow update: if isSignedIn() && isValidId(uid) && isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'phone', 'notificationChannel', 'updatedAt'])) ||
-                         (request.auth.uid == uid &&
-                          incoming().role == existing().role &&
-                          incoming().email == existing().email &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'notificationChannel', 'updatedAt']))
-                       );
+                       (isAdmin() || ownPortal(uid)) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'phone', 'notificationChannel', 'updatedAt'
+                       ]);
       allow delete: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
     }
 
@@ -321,6 +338,7 @@ service cloud.firestore {
                             .hasAny(['parentUid', 'parentEmail', 'parentName', 'parentPhone'])) ||
                          (existing().parentUid == request.auth.uid &&
                           incoming().parentUid == existing().parentUid &&
+                          existing().status in ['NOT_BOARDED', 'ABSENT'] &&
                           incoming().status in ['NOT_BOARDED', 'ABSENT'] &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['parentNote', 'pickupStop', 'status', 'absentReason', 'photoUrl', 'updatedAt']) &&
                           (!incoming().diff(existing()).affectedKeys().hasAny(['pickupStop']) ||
@@ -389,9 +407,9 @@ service cloud.firestore {
 
     match /community_incidents/{incidentId} {
       allow get: if isSignedIn() && hasOperationalSubscription() && isValidId(incidentId) &&
-                    (existing().isActive == true || existing().reporterUid == request.auth.uid || isAdmin() || isDriver());
+                    (existing().isActive == true || existing().reporterUid == request.auth.uid || isAdmin() || isActiveDriver());
       allow list: if isSignedIn() && hasOperationalSubscription() &&
-                     (resource.data.isActive == true || resource.data.reporterUid == request.auth.uid || isAdmin() || isDriver());
+                     (resource.data.isActive == true || resource.data.reporterUid == request.auth.uid || isAdmin() || isActiveDriver());
       allow create: if isSignedIn() && hasOperationalSubscription() && isValidId(incidentId) && isValidCommunityIncident(incoming()) &&
                        incoming().reporterUid == request.auth.uid &&
                        incoming().isActive == true &&
