@@ -69,6 +69,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -338,7 +340,10 @@ class AppViewModel internal constructor(
     val registrationData: StateFlow<RegistrationData> = _registrationData.asStateFlow()
 
     val currentChild: StateFlow<Student?> = combine(_currentUser, _students, _parentStudentLinks) { email, allStudents, links ->
-        if (email == null) {
+        if (!BuildConfig.DEBUG) {
+            // The release parent query filters by Firebase UID, never by name.
+            if (email != null && _currentRole.value == UserRole.PARENT) allStudents.firstOrNull() else null
+        } else if (email == null) {
             allStudents.firstOrNull()
         } else {
             val link = links.find { it.parentId.equals(email, ignoreCase = true) && it.isPrimary }
@@ -2152,7 +2157,41 @@ class AppViewModel internal constructor(
 
     // --- INTERCONNECTED PORTAL CONTROLLERS ---
     fun updateStudentStatus(studentId: String, newStatus: StudentStatus, reason: String? = null) {
-        val currentTimeStr = "7:${(10..45).random()} AM"
+        val currentTimeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        val uid = firebaseAuth?.currentUser?.uid
+        val repo = firestoreRepository
+        if (uid == null || repo == null) {
+            if (BuildConfig.DEBUG) applyAttendance(studentId, newStatus, reason, currentTimeStr)
+            return
+        }
+        val role = _currentRole.value ?: return
+        val student = _students.value.find { it.id == studentId } ?: return
+        if (role == UserRole.PARENT && (!student.status.allowsParentAttendance() ||
+                !newStatus.allowsParentAttendance())) return
+        if (role == UserRole.DRIVER && (_driverAssignedBusPlate.value.isBlank() ||
+                student.assignedBusPlate != _driverAssignedBusPlate.value)) return
+        viewModelScope.launch {
+            val result = when (role) {
+                UserRole.PARENT -> repo.updateStudentByParent(studentId, newStatus.name, absentReason = reason)
+                UserRole.DRIVER, UserRole.ADMIN -> repo.updateStudentStatusByDriver(
+                    studentId, newStatus.name, currentTimeStr.takeIf { newStatus == StudentStatus.BOARDED }
+                )
+            }
+            if (firebaseAuth?.currentUser?.uid != uid || _currentRole.value != role) return@launch
+            if (result.isFailure) {
+                android.widget.Toast.makeText(getApplication<Application>(),
+                    "Attendance was not saved. Refresh the roster and try again.",
+                    android.widget.Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            // Only announce confirmed changes, and never forward them to a different bus.
+            if (_students.value.any { it.id == studentId && it.assignedBusPlate == student.assignedBusPlate }) {
+                applyAttendance(studentId, newStatus, reason, currentTimeStr)
+            }
+        }
+    }
+
+    private fun applyAttendance(studentId: String, newStatus: StudentStatus, reason: String?, currentTimeStr: String) {
         var targetStudentName = ""
         var targetBusPlate = ""
         var parentName = ""
@@ -2187,11 +2226,11 @@ class AppViewModel internal constructor(
             } else bus
         }
 
-        // Auto post message sync to all portals
+        // Announce the change using the current account's role.
         val actionText = when (newStatus) {
             StudentStatus.BOARDED -> "boarded Bus $targetBusPlate at $currentTimeStr"
             StudentStatus.DROPPED_OFF -> "safely arrived and dropped off at school"
-            StudentStatus.ABSENT -> "marked ABSENT today ($reason)"
+            StudentStatus.ABSENT -> "marked absent today"
             StudentStatus.NOT_BOARDED -> "status reset to waiting at stop"
         }
 
@@ -2212,10 +2251,11 @@ class AppViewModel internal constructor(
         )
         _journeyEvents.value = listOf(newJourneyEvent) + _journeyEvents.value
 
-        sendInterportalMessage(
-            senderName = "System Sync",
-            senderRole = "SYSTEM",
-            recipientRole = "ALL",
+        val fromParent = _currentRole.value == UserRole.PARENT
+        if (targetBusPlate.isNotBlank()) sendInterportalMessage(
+            senderName = if (fromParent) _currentUserName.value else "System Sync",
+            senderRole = if (fromParent) "PARENT" else "SYSTEM",
+            recipientRole = if (fromParent) "DRIVER" else "ALL",
             targetBusPlate = targetBusPlate,
             studentName = targetStudentName,
             content = "Student Update: $targetStudentName $actionText.",
@@ -2238,32 +2278,6 @@ class AppViewModel internal constructor(
                 title = "Safiri Safe Arrival",
                 body = "$targetStudentName safely arrived at school."
             )
-        }
-
-        val fbUid = firebaseAuth?.currentUser?.uid
-        val repo = firestoreRepository
-        if (fbUid != null && repo != null) {
-            viewModelScope.launch {
-                val role = _currentRole.value ?: UserRole.PARENT
-                when (role) {
-                    UserRole.DRIVER, UserRole.ADMIN -> {
-                        repo.updateStudentStatusByDriver(
-                            studentId = studentId,
-                            status = newStatus.name,
-                            boardedTime = if (newStatus == StudentStatus.BOARDED) currentTimeStr else null
-                        )
-                    }
-                    UserRole.PARENT -> {
-                        if (newStatus == StudentStatus.ABSENT || newStatus == StudentStatus.NOT_BOARDED) {
-                            repo.updateStudentByParent(
-                                studentId = studentId,
-                                status = newStatus.name,
-                                absentReason = reason
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -3447,8 +3461,32 @@ class AppViewModel internal constructor(
         stopFirestoreRealtimeSync()
 
         val repo = firestoreRepository ?: return
-        if (firebaseAuth?.currentUser == null) return
+        if (firebaseAuth?.currentUser?.uid != uid) return
         activeFirestoreSyncKey = syncKey
+        if (role == UserRole.ADMIN || role == UserRole.DRIVER) {
+            val profile = repo.observeStaffRole(uid).map { it == role.name }
+            val access = when {
+                role == UserRole.DRIVER -> merge(profile, repo.observeDriverApproval(uid))
+                isPlatformOwner -> profile
+                else -> merge(profile, repo.observeAdminApproval(uid))
+            }
+            firestoreSyncJobs += access
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    if (error.unwrapFirestoreException()?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        emit(false)
+                    } else {
+                        handleFirestoreError(error, OperationType.GET, "users/$uid")
+                    }
+                }
+                .onEach { approved ->
+                    if (!approved && activeFirestoreSyncKey == syncKey && firebaseAuth?.currentUser?.uid == uid) {
+                        clearDemoData()
+                        signOut()
+                    }
+                }
+                .launchIn(viewModelScope)
+        }
         firestoreSyncJobs += viewModelScope.launch {
             try {
                 val token = FirebaseMessaging.getInstance().token.await()
@@ -3526,6 +3564,13 @@ class AppViewModel internal constructor(
                     )
                 }
                 val remoteIds = mappedRemote.map { it.id }.toSet()
+                if (!BuildConfig.DEBUG) {
+                    _journeyEvents.value = _journeyEvents.value.filter { it.studentId in remoteIds }
+                    if (mappedRemote.isEmpty()) {
+                        _routeStops.value = emptyList()
+                        _driverNextStopName.value = ""
+                    }
+                }
                 _students.value = if (BuildConfig.DEBUG) {
                     if (mappedRemote.isEmpty()) _students.value
                     else mappedRemote + _students.value.filterNot { it.id in remoteIds }
@@ -3538,6 +3583,12 @@ class AppViewModel internal constructor(
             .catch { error ->
                 val fsEx = error.unwrapFirestoreException()
                 if (fsEx == null && error is CancellationException) throw error
+                if (!BuildConfig.DEBUG) {
+                    _students.value = emptyList()
+                    _journeyEvents.value = emptyList()
+                    _routeStops.value = emptyList()
+                    _boardedCount.value = 0
+                }
                 handleFirestoreError(fsEx ?: error, OperationType.LIST, SafiriFirestoreRepository.COLLECTION_STUDENTS)
             }
             .launchIn(viewModelScope)
@@ -3576,6 +3627,7 @@ class AppViewModel internal constructor(
             .catch { error ->
                 val fsEx = error.unwrapFirestoreException()
                 if (fsEx == null && error is CancellationException) throw error
+                if (!BuildConfig.DEBUG) _interportalMessages.value = emptyList()
                 handleFirestoreError(fsEx ?: error, OperationType.LIST, SafiriFirestoreRepository.COLLECTION_MESSAGES)
             }
             .launchIn(viewModelScope)

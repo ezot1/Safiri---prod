@@ -48,7 +48,9 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     suspend fun getUserProfile(uid: String): Result<FirestoreUserProfile?> {
         val path = "$COLLECTION_USERS/$uid"
         return try {
-            val snap = db.collection(COLLECTION_USERS).document(uid).get().awaitResult()
+            // A cached staff label does not establish current access.
+            val snap = db.collection(COLLECTION_USERS).document(uid)
+                .get(com.google.firebase.firestore.Source.SERVER).awaitResult()
             val profile = snap.toObject(
                 FirestoreUserProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -61,6 +63,25 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    // Watch the authority document itself. A profile can stay unchanged
+    // when a school suspends a driver or removes an administrator.
+    fun observeAdminApproval(uid: String): Flow<Boolean> =
+        db.collection("admins").document(uid)
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
+            .map { it.exists() }
+            .distinctUntilChanged()
+
+    fun observeDriverApproval(uid: String): Flow<Boolean> =
+        observeDriverBusPlate(uid).map { it.length in 2..24 }.distinctUntilChanged()
+
+    fun observeStaffRole(uid: String): Flow<String?> =
+        db.collection(COLLECTION_USERS).document(uid)
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
+            .map { it.getString("role") }
+            .distinctUntilChanged()
 
     suspend fun createUserProfile(profile: FirestoreUserProfile): Result<Unit> {
         val path = "$COLLECTION_USERS/${profile.userId}"
@@ -197,7 +218,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
             .collection(COLLECTION_INVOICES)
             .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(20)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreSubscriptionInvoice::class.java,
@@ -243,7 +265,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     fun observeStudentsForParent(parentUid: String): Flow<List<FirestoreStudent>> =
         db.collection(COLLECTION_STUDENTS)
             .whereEqualTo("parentUid", parentUid)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreStudent::class.java,
@@ -259,19 +282,22 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
             } else {
                 db.collection(COLLECTION_STUDENTS)
                     .whereEqualTo("assignedBusPlate", busPlate)
-                    .snapshots()
+                    .snapshots(MetadataChanges.INCLUDE)
+                    .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
                     .map { snapshot ->
                         snapshot.toObjects(
                             FirestoreStudent::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
                     }
+                    .onStart { emit(emptyList()) }
             }
         }
 
     fun observeAllStudents(): Flow<List<FirestoreStudent>> =
         db.collection(COLLECTION_STUDENTS)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreStudent::class.java,
@@ -472,7 +498,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     fun observeMessagesForSender(senderUid: String): Flow<List<FirestoreInterportalMessage>> =
         db.collection(COLLECTION_MESSAGES)
             .whereEqualTo("senderUid", senderUid)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreInterportalMessage::class.java,
@@ -488,19 +515,22 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
             } else {
                 db.collection(COLLECTION_MESSAGES)
                     .whereEqualTo("targetBusPlate", busPlate)
-                    .snapshots()
+                    .snapshots(MetadataChanges.INCLUDE)
+                    .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
                     .map { snapshot ->
                         snapshot.toObjects(
                             FirestoreInterportalMessage::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
                     }
+                    .onStart { emit(emptyList()) }
             }
         }
 
     fun observeAllMessagesForStaff(): Flow<List<FirestoreInterportalMessage>> =
         db.collection(COLLECTION_MESSAGES)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreInterportalMessage::class.java,
@@ -511,7 +541,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     private fun observeDriverBusPlate(driverUid: String): Flow<String> =
         db.collection(COLLECTION_DRIVERS)
             .document(driverUid)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 if (snapshot.getBoolean("active") == true) {
                     snapshot.getString("busPlate").orEmpty()
@@ -703,7 +734,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
     fun observeDriverRecord(driverUid: String): Flow<FirestoreDriverRecord?> =
         db.collection(COLLECTION_DRIVERS)
             .document(driverUid)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObject(
                     FirestoreDriverRecord::class.java,
@@ -713,7 +745,8 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
 
     fun observeAllDrivers(): Flow<List<FirestoreDriverRecord>> =
         db.collection(COLLECTION_DRIVERS)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
             .map { snapshot ->
                 snapshot.toObjects(
                     FirestoreDriverRecord::class.java,

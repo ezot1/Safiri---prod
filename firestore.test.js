@@ -994,3 +994,133 @@ test("expired billing still permits assigned SOS, admin acknowledgement and indi
   await assertFails(driver.doc("alerts/sos").update({status:"Resolved"}));
   await assertSucceeds(admin.doc("alerts/sos").update({status:"Resolved",updatedAt:stamp()}));
 });
+
+function portalProfile(uid, role) {
+  return {
+    userId: uid, displayName: "Test profile", email: uid + "@example.test",
+    role, createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  };
+}
+
+test("Staff portal access follows current approval while new parents can check for a missing profile", async () => {
+  const admin = session(ADMIN_CHIEF), driver = session(DRIVER_ERICK), parent = session(PARENT_ALICE);
+  await assertSucceeds(parent.doc("users/" + PARENT_ALICE).get());
+  await assertSucceeds(parent.doc("users/" + PARENT_ALICE).set(portalProfile(PARENT_ALICE, "PARENT")));
+  await assertSucceeds(parent.doc("users/" + PARENT_ALICE).get());
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    await db.doc("users/" + DRIVER_ERICK).set(portalProfile(DRIVER_ERICK, "DRIVER"));
+    await db.doc("users/" + ADMIN_CHIEF).set(portalProfile(ADMIN_CHIEF, "ADMIN"));
+  });
+  await assertSucceeds(driver.doc("users/" + DRIVER_ERICK).get());
+  await assertSucceeds(admin.doc("users/" + ADMIN_CHIEF).get());
+  await assertSucceeds(admin.doc("drivers/" + DRIVER_ERICK).update({active: false, updatedAt: serverTimestamp()}));
+  await assertFails(driver.doc("users/" + DRIVER_ERICK).get());
+  await assertSucceeds(admin.doc("users/" + DRIVER_ERICK).get());
+  await assertSucceeds(admin.doc("drivers/" + DRIVER_ERICK).update({active: true, updatedAt: serverTimestamp()}));
+  await assertSucceeds(driver.doc("users/" + DRIVER_ERICK).get());
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc("admins/" + ADMIN_CHIEF).delete());
+  await assertFails(admin.doc("users/" + ADMIN_CHIEF).get());
+  await assertFails(admin.collection("students").get());
+});
+
+test("Portal roles are immutable in client profile edits, including admin edits", async () => {
+  const parent = session(PARENT_ALICE), admin = session(ADMIN_CHIEF);
+  const path = "users/" + PARENT_ALICE;
+  await assertSucceeds(parent.doc(path).set(portalProfile(PARENT_ALICE, "PARENT")));
+  await assertSucceeds(admin.doc(path).update({displayName: "Updated name", updatedAt: serverTimestamp()}));
+  for (const role of ["DRIVER", "ADMIN"]) {
+    await assertFails(parent.doc(path).update({role}));
+    await assertFails(admin.doc(path).update({role}));
+  }
+  await assertFails(parent.doc("admins/" + PARENT_ALICE).set({uid: PARENT_ALICE}));
+  await assertFails(admin.doc("admins/" + PARENT_ALICE).set({uid: PARENT_ALICE}));
+  await assertFails(parent.doc("drivers/" + DRIVER_ERICK).update({active: false}));
+  await assertFails(session(DRIVER_ERICK).doc("drivers/" + DRIVER_ERICK).update({busPlate: otherPlate}));
+  await assertFails(admin.doc("users/" + ADMIN_CHIEF).set(portalProfile(ADMIN_CHIEF, "DRIVER")));
+  await assertSucceeds(admin.doc("users/" + ADMIN_CHIEF).set(portalProfile(ADMIN_CHIEF, "ADMIN")));
+});
+
+test("Only active drivers and administrators have staff access to closed incidents", async () => {
+  const path = "community_incidents/closed";
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(path).set({
+    reporterUid: PARENT_ALICE, isActive: false
+  }));
+  const driver = session(DRIVER_ERICK), admin = session(ADMIN_CHIEF);
+  await assertSucceeds(driver.doc(path).get());
+  await assertSucceeds(admin.doc("drivers/" + DRIVER_ERICK).update({active:false}));
+  await assertFails(driver.doc(path).get());
+  await assertFails(driver.collection("community_incidents").get());
+  await assertSucceeds(admin.doc(path).get());
+  await assertSucceeds(session(PARENT_ALICE).doc(path).get());
+  await assertFails(session(PARENT_BOB).doc(path).get());
+});
+
+test("Parent attendance changes stop at boarding and resume after a staff reset", async () => {
+  const path = "students/attendance";
+  const parent = session(PARENT_ALICE), driver = session(DRIVER_ERICK), admin = session(ADMIN_CHIEF);
+  const student = {
+    parentUid: PARENT_ALICE, name: "Example Child", initials: "EC", parentName: "Test Parent",
+    parentEmail: "guardian@example.test", parentPhone: "0000000000", assignedBusPlate: "",
+    assignedDriverName: "", pickupStop: "Gate", dropoffStop: "School", status: "NOT_BOARDED",
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  };
+  await assertSucceeds(parent.doc(path).set(student));
+  await assertSucceeds(admin.doc(path).update({assignedBusPlate: routePlate, assignedDriverName: "Test Driver"}));
+  await assertSucceeds(parent.doc(path).update({status:"ABSENT", absentReason:"Appointment"}));
+  await assertSucceeds(parent.doc(path).update({status:"NOT_BOARDED"}));
+  for (const status of ["BOARDED", "DROPPED_OFF"]) {
+    await assertSucceeds(driver.doc(path).update({status, boardedTime:"7:45 AM"}));
+    await assertFails(parent.doc(path).update({status:"ABSENT"}));
+    await assertFails(parent.doc(path).update({status:"NOT_BOARDED"}));
+    await assertFails(driver.doc(path).update({assignedBusPlate:otherPlate}));
+    await assertFails(driver.doc(path).update({parentUid:PARENT_BOB}));
+  }
+  await assertSucceeds(driver.doc(path).update({status:"NOT_BOARDED"}));
+  await assertSucceeds(parent.doc(path).update({status:"ABSENT"}));
+});
+
+test("A revoked admin loses roster updates and staff-only collections", async () => {
+  const admin = session(ADMIN_CHIEF);
+  await assertSucceeds(admin.collection("drivers").get());
+  await assertSucceeds(admin.collection("users").get());
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc("admins/" + ADMIN_CHIEF).delete());
+  await assertFails(admin.collection("drivers").get());
+  await assertFails(admin.collection("users").get());
+  await assertFails(admin.collection("transit_reports").get());
+  await assertFails(admin.doc("drivers/" + DRIVER_ERICK).update({active:false}));
+  await assertFails(admin.collection("subscriptions/main/invoices").get());
+});
+
+test("Open staff sessions receive changes to their own approval records", async () => {
+  const assert = require("node:assert/strict");
+  for (const [uid, collection] of [[DRIVER_ERICK, "drivers"], [ADMIN_CHIEF, "admins"]]) {
+    const ref = session(uid).doc(collection + "/" + uid);
+    const changes = [];
+    let close;
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Approval listener timed out")), 10000);
+        const finish = error => {
+          clearTimeout(timer);
+          if (error) reject(error);
+          else resolve();
+        };
+        close = ref.onSnapshot(snapshot => {
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          const active = collection === "drivers" ? snapshot.get("active") === true : snapshot.exists;
+          changes.push(active);
+          if (changes.length === 1) {
+            testEnv.withSecurityRulesDisabled(ctx => {
+              const grant = ctx.firestore().doc(ref.path);
+              return collection === "drivers" ? grant.update({active: false}) : grant.delete();
+            }).catch(finish);
+          } else if (!active) finish();
+        }, finish);
+      });
+      assert.deepEqual(changes, [true, false]);
+    } finally {
+      close?.();
+    }
+  }
+});
