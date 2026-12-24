@@ -69,6 +69,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -3462,19 +3464,24 @@ class AppViewModel internal constructor(
         if (firebaseAuth?.currentUser?.uid != uid) return
         activeFirestoreSyncKey = syncKey
         if (role == UserRole.ADMIN || role == UserRole.DRIVER) {
-            // The profile read rule also checks the live staff authorization.
-            firestoreSyncJobs += repo.observeStaffRole(uid)
+            val profile = repo.observeStaffRole(uid).map { it == role.name }
+            val access = when {
+                role == UserRole.DRIVER -> merge(profile, repo.observeDriverApproval(uid))
+                isPlatformOwner -> profile
+                else -> merge(profile, repo.observeAdminApproval(uid))
+            }
+            firestoreSyncJobs += access
                 .catch { error ->
                     if (error is CancellationException) throw error
                     if (error.unwrapFirestoreException()?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                        emit(null)
+                        emit(false)
                     } else {
                         handleFirestoreError(error, OperationType.GET, "users/$uid")
                     }
                 }
-                .onEach { approvedRole ->
-                    if (approvedRole != role.name && activeFirestoreSyncKey == syncKey &&
-                        firebaseAuth?.currentUser?.uid == uid) {
+                .onEach { approved ->
+                    if (!approved && activeFirestoreSyncKey == syncKey && firebaseAuth?.currentUser?.uid == uid) {
+                        clearDemoData()
                         signOut()
                     }
                 }

@@ -64,6 +64,18 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // Watch the authority document itself. A profile can stay unchanged
+    // when a school suspends a driver or removes an administrator.
+    fun observeAdminApproval(uid: String): Flow<Boolean> =
+        db.collection("admins").document(uid)
+            .snapshots(MetadataChanges.INCLUDE)
+            .filter { !it.metadata.isFromCache && !it.metadata.hasPendingWrites() }
+            .map { it.exists() }
+            .distinctUntilChanged()
+
+    fun observeDriverApproval(uid: String): Flow<Boolean> =
+        observeDriverBusPlate(uid).map { it.length in 2..24 }.distinctUntilChanged()
+
     fun observeStaffRole(uid: String): Flow<String?> =
         db.collection(COLLECTION_USERS).document(uid)
             .snapshots(MetadataChanges.INCLUDE)
