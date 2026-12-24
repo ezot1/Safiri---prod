@@ -5,6 +5,17 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+import android.os.SystemClock
+import com.example.hasPlayServices
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import java.util.concurrent.atomic.AtomicLong
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationCallback
@@ -69,8 +80,92 @@ object DriverLocationTracker {
         _latestLocation.value = null
     }
 
+    fun locationUpdates(context: Context): Flow<Location> {
+        val app = context.applicationContext
+        if (!app.hasPlayServices()) return platformUpdates(app)
+        return fusedUpdates(app).catch { failure ->
+            if (failure is CancellationException || failure is SecurityException) throw failure
+            emitAll(platformUpdates(app))
+        }
+    }
+
+    // Use Android's built-in location providers on phones without a working
+    // fused provider. Only observe live fixes during the driver-started service.
     @SuppressLint("MissingPermission")
-    fun locationUpdates(context: Context): Flow<Location> = callbackFlow {
+    internal fun platformUpdates(context: Context): Flow<Location> = callbackFlow {
+        if (!hasLocationPermission(context)) {
+            close(SecurityException("Allow location access to start GPS sharing."))
+            return@callbackFlow
+        }
+        val manager = context.getSystemService(LocationManager::class.java)
+        if (manager == null) {
+            close(IllegalStateException("Location services are unavailable on this device."))
+            return@callbackFlow
+        }
+        val precise = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val gps = LocationManager.GPS_PROVIDER
+        val network = LocationManager.NETWORK_PROVIDER
+        val enabled = manager.getProviders(true)
+        val providers = listOf(gps, network).filter { it in enabled && (it != gps || precise) }
+        val lastFix = AtomicLong(SystemClock.elapsedRealtime())
+        val listener = object : LocationListener {
+            private var lastGpsNanos = 0L
+
+            override fun onLocationChanged(location: Location) {
+                val time = location.elapsedRealtimeNanos
+                if ((SystemClock.elapsedRealtimeNanos() - time) !in 0L..30_000_000_000L) return
+                if (!location.hasAccuracy() || location.accuracy !in 0f..150f) return
+                if (location.provider == gps) lastGpsNanos = time
+                else if (lastGpsNanos != 0L && time - lastGpsNanos < 15_000_000_000L) return
+                lastFix.set(SystemClock.elapsedRealtime())
+                trySend(location)
+            }
+
+            override fun onProviderEnabled(provider: String) = Unit
+
+            override fun onProviderDisabled(provider: String) {
+                if (providers.none { manager.isProviderEnabled(it) }) {
+                    close(IllegalStateException("Turn on device location and restart GPS sharing."))
+                }
+            }
+
+            @Deprecated("Required on older Android versions")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        }
+
+        var registered = false
+        for (provider in providers) {
+            try {
+                manager.requestLocationUpdates(provider, UPDATE_INTERVAL_MS, 0f, listener, Looper.getMainLooper())
+                registered = true
+            } catch (_: SecurityException) {
+                // Another provider may still be permitted.
+            } catch (_: IllegalArgumentException) {
+                // Provider unavailable or removed while the service was starting.
+            }
+        }
+        if (!registered) {
+            close(IllegalStateException("Turn on device location and allow precise location for Safiri."))
+            return@callbackFlow
+        }
+        val watchdog = launch {
+            while (true) {
+                delay(10_000L)
+                if (SystemClock.elapsedRealtime() - lastFix.get() >= 60_000L) {
+                    close(IllegalStateException("No accurate GPS fix. Check precise location and restart GPS outside."))
+                    break
+                }
+            }
+        }
+        awaitClose {
+            watchdog.cancel()
+            manager.removeUpdates(listener)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun fusedUpdates(context: Context): Flow<Location> = callbackFlow {
         val appContext = context.applicationContext
         if (!hasLocationPermission(appContext)) {
             close(SecurityException("Location permission not granted"))
