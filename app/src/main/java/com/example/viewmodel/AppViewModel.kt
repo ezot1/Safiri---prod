@@ -18,6 +18,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
+import com.example.hasPlayServices
+import com.example.notifications.LocalAttendanceAlerts
 import com.example.R
 import com.example.database.AppDatabase
 import com.example.database.FirestoreBusAlert
@@ -121,6 +123,8 @@ class AppViewModel internal constructor(
         get() = firebaseAuth?.currentUser?.let {
             it.isEmailVerified && it.email?.lowercase() == CHIEF_ADMIN_EMAIL
         } == true
+
+    val supportsCloudPush: Boolean by lazy { getApplication<Application>().hasPlayServices() }
 
     val isFirebaseAuthEnabled: Boolean
         get() = firebaseAuth != null
@@ -515,7 +519,7 @@ class AppViewModel internal constructor(
     private val _mapsApiKey = MutableStateFlow<String>(
         try {
             val key = com.example.BuildConfig.GOOGLE_MAPS_API_KEY
-            if (key.isNullOrBlank() ||
+            if (!getApplication<Application>().hasPlayServices() || key.isNullOrBlank() ||
                 key == "MY_GOOGLE_MAPS_API_KEY" ||
                 key == "YOUR_GOOGLE_MAPS_API_KEY" ||
                 key.contains("placeholder")
@@ -1435,7 +1439,7 @@ class AppViewModel internal constructor(
                 code == "INTERNAL_ERROR" ||
                 rawMsg.contains("internal error", ignoreCase = true) ||
                 rawMsg.contains("operation is not allowed", ignoreCase = true) ->
-                "Please use Google Sign-In to register or sign in to your Safiri cloud account."
+                "Sign-in is temporarily unavailable. Try again or contact your school administrator."
             else -> rawMsg.ifBlank { "Authentication failed. Please try again." }
         }
     }
@@ -1813,6 +1817,7 @@ class AppViewModel internal constructor(
     }
 
     private suspend fun unregisterPush() {
+        if (!supportsCloudPush) return
         val uid = firebaseAuth?.currentUser?.uid ?: return
         withTimeoutOrNull(2500L) {
             runCatching {
@@ -1961,7 +1966,7 @@ class AppViewModel internal constructor(
         DriverLocationTracker.clearTrackingError()
         DriverLocationTracker.clearPublishedLocation()
         _isLiveGpsTrackingActive.value = true
-        _telemetrySourceLabel.value = "LIVE DEVICE GPS"
+        _telemetrySourceLabel.value = "WAITING FOR GPS"
         gpsTrackingJob = viewModelScope.launch {
             if (firebaseUid == null) {
                 launch {
@@ -1998,6 +2003,7 @@ class AppViewModel internal constructor(
                             if (BuildConfig.DEBUG) "SCHEDULE ESTIMATE" else "NO LIVE DATA"
                         _locationErrorNotice.value = error
                     } else if (location != null) {
+                        _telemetrySourceLabel.value = "LIVE DEVICE GPS"
                         updateLiveDriverLocation(location.latitude, location.longitude, location.speed)
                     }
                 }
@@ -2295,15 +2301,19 @@ class AppViewModel internal constructor(
         onComplete: (Boolean, String) -> Unit
     ) {
         val signedInFbUser = firebaseAuth?.currentUser
-        val effectiveEmail = signedInFbUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-            ?: parentEmail.trim().lowercase()
+        val effectiveEmail = parentEmail.trim().lowercase()
+        if (signedInFbUser != null && (parentPassword.isNotEmpty() ||
+                !signedInFbUser.email.equals(effectiveEmail, ignoreCase = true))) {
+            onComplete(false, "An account is already signed in. Sign out before creating another account.")
+            return
+        }
         val trimmedParentName = parentFullName.trim()
         val trimmedChildName = childFullName.trim()
 
         viewModelScope.launch {
             try {
-                val hasValidPasswordOrGoogle = signedInFbUser != null || parentPassword.length >= 8
-                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(effectiveEmail).matches() ||
+                val hasValidPasswordOrGoogle = signedInFbUser != null || (parentPassword.isNotBlank() && parentPassword.length >= 8)
+                if (effectiveEmail.length > 160 || !android.util.Patterns.EMAIL_ADDRESS.matcher(effectiveEmail).matches() ||
                     trimmedParentName.length !in 2..100 ||
                     trimmedChildName.length !in 1..100 ||
                     !hasValidPasswordOrGoogle ||
@@ -2381,6 +2391,11 @@ class AppViewModel internal constructor(
                     val repo = firestoreRepository
                         ?: throw IllegalStateException("Firestore is unavailable.")
                     val userId = signedInFbUser.uid
+                    val existing = repo.getUserProfile(userId).getOrThrow()
+                    if (existing != null && existing.role != "PARENT") {
+                        onComplete(false, "Use a separate parent account for child registration.")
+                        return@launch
+                    }
                     val profile = FirestoreUserProfile(
                         id = userId,
                         userId = userId,
@@ -2406,11 +2421,17 @@ class AppViewModel internal constructor(
                         )
                     }
                 } else {
-                    onComplete(
-                        false,
-                        "Please verify your Google account in Step 1 before completing registration."
+                    // The account helper writes both documents in one batch and rolls
+                    // back only this newly created Auth user if persistence fails.
+                    val parent = createFirebaseEmailAccount(
+                        name = trimmedParentName,
+                        email = effectiveEmail,
+                        password = parentPassword,
+                        phone = parentPhone.trim(),
+                        student = newStudent.toFirestoreStudent(parentUid = "")
                     )
-                    return@launch
+                    firebaseUid = parent.uid
+                    cacheFirebaseEmailUser(effectiveEmail, trimmedParentName, UserRole.PARENT)
                 }
 
                 var finalStudent = newStudent
@@ -2450,7 +2471,7 @@ class AppViewModel internal constructor(
                 _currentRole.value = UserRole.PARENT
                 _currentUserName.value = trimmedParentName
                 _currentUserPhone.value = parentPhone.trim()
-                _students.value = _students.value + finalStudent
+                _students.value = _students.value.filterNot { it.id == finalStudent.id } + finalStudent
                 _parentStudentLinks.value = _parentStudentLinks.value + ParentStudentLink(
                     parentId = effectiveEmail,
                     studentId = newStudentId,
@@ -3487,14 +3508,18 @@ class AppViewModel internal constructor(
                 }
                 .launchIn(viewModelScope)
         }
-        firestoreSyncJobs += viewModelScope.launch {
-            try {
-                val token = FirebaseMessaging.getInstance().token.await()
-                if (firebaseAuth?.currentUser?.uid == uid) repo.saveDeviceMessagingToken(uid, token)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                Log.w("Safiri", "Push registration unavailable")
+        if (supportsCloudPush) {
+            firestoreSyncJobs += viewModelScope.launch {
+                try {
+                    val messaging = FirebaseMessaging.getInstance()
+                    messaging.isAutoInitEnabled = true
+                    val token = messaging.token.await()
+                    if (firebaseAuth?.currentUser?.uid == uid) repo.saveDeviceMessagingToken(uid, token)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    Log.w("Safiri", "Push registration unavailable")
+                }
             }
         }
 
@@ -3536,6 +3561,7 @@ class AppViewModel internal constructor(
             repo.observeAllStudents()
         }
 
+        val localAlerts = if (role == UserRole.PARENT && !supportsCloudPush) LocalAttendanceAlerts() else null
         firestoreSyncJobs += studentsFlow
             .onEach { remoteList ->
                 val mappedRemote = remoteList.map { fs ->
@@ -3562,6 +3588,20 @@ class AppViewModel internal constructor(
                             runCatching { TransportFeeStatus.valueOf(raw) }.getOrNull()
                         } ?: TransportFeeStatus.PENDING
                     )
+                }
+                if (localAlerts != null && firebaseAuth?.currentUser?.uid == uid &&
+                    activeFirestoreSyncKey == syncKey) {
+                    val changed = localAlerts.update(
+                        mappedRemote.associate { it.id to it.status },
+                        toggleChildBoarded.value, toggleTripCompleted.value
+                    )
+                    if (changed.isNotEmpty() && _notificationDeliveryChannel.value in
+                        setOf(NotificationDeliveryChannel.PUSH, NotificationDeliveryChannel.ALL)) {
+                        SafiriNotificationManager.sendNotification(
+                            getApplication(), SafiriNotificationManager.CHANNEL_BOARDING,
+                            "attendance:$uid".hashCode(), "Safiri trip update", "Open Safiri for details."
+                        )
+                    }
                 }
                 val remoteIds = mappedRemote.map { it.id }.toSet()
                 if (!BuildConfig.DEBUG) {
