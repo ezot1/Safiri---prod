@@ -2,6 +2,7 @@ package com.example.security
 
 import android.app.Activity
 import android.content.Context
+import com.example.hasPlayServices
 import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
@@ -30,6 +31,11 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 object GoogleAuthHelper {
+
+    fun credentialManagerIfAvailable(context: Context): CredentialManager? {
+        if (!context.hasPlayServices() || context.googleWebClientId() == null) return null
+        return runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     private const val TAG = "Auth"
 
@@ -201,8 +207,8 @@ object GoogleAuthHelper {
     suspend fun clearAndSignOut(context: Context) {
         withContext(NonCancellable) {
             try {
-                CredentialManager.create(context.applicationContext)
-                    .clearCredentialState(ClearCredentialStateRequest())
+                credentialManagerIfAvailable(context.applicationContext)
+                    ?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {

@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.util.Log
 import androidx.compose.ui.platform.LocalContext
-import androidx.credentials.CredentialManager
 import com.example.security.GoogleAuthHelper
 import kotlinx.coroutines.launch
 import com.example.models.UserRole
@@ -42,7 +41,7 @@ fun LoginScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { GoogleAuthHelper.credentialManagerIfAvailable(context) }
 
     var isSignUpMode by remember { mutableStateOf(false) }
     var showParentSignupWizard by remember { mutableStateOf(false) }
@@ -63,7 +62,8 @@ fun LoginScreen(
         return
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(credentialManager) {
+        if (credentialManager == null) return@LaunchedEffect
         GoogleAuthHelper.attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -204,7 +204,11 @@ fun LoginScreen(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = if (viewModel.isFirebaseAuthEnabled) "Firebase Auth Engaged" else "Local Auth Engine Active",
+                text = when {
+                    !viewModel.isFirebaseAuthEnabled -> "Account service unavailable"
+                    credentialManager == null -> "Email sign-in"
+                    else -> "Email or Google sign-in"
+                },
                 color = if (viewModel.isFirebaseAuthEnabled) GreenAccent else TextSecondaryColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -348,76 +352,77 @@ fun LoginScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // --- GOOGLE AUTHENTICATION BUTTON (Primary Cloud Sign-In / Sign-Up via Credential Manager) ---
-        OutlinedButton(
-            onClick = {
-                if (isSignUpMode && selectedRole != UserRole.PARENT) {
-                    errorMessage = "Only Parent accounts can self-register. Switch to Sign In for Driver or Administrator."
-                    return@OutlinedButton
-                }
-                errorMessage = null
-                isGoogleSigningIn = true
-                GoogleAuthHelper.onGoogleSignInClicked(
-                    context = context,
-                    credentialManager = credentialManager,
-                    onAuthSuccess = { fbUser ->
-                        viewModel.handleGoogleFirebaseUser(
-                            firebaseUser = fbUser,
-                            selectedRole = selectedRole,
-                            isSignUpMode = isSignUpMode
-                        ) { success, msg ->
-                            isGoogleSigningIn = false
-                            if (!success) errorMessage = msg
-                        }
-                    },
-                    onAuthError = { err ->
-                        isGoogleSigningIn = false
-                        errorMessage = err
-                    },
-                    scope = coroutineScope,
-                    onAuthCancelled = {
-                        isGoogleSigningIn = false
-                        Log.w("Auth", "Interactive Google Sign-In cancelled by user")
+        if (credentialManager != null) {
+            OutlinedButton(
+                onClick = {
+                    if (isSignUpMode && selectedRole != UserRole.PARENT) {
+                        errorMessage = "Only Parent accounts can self-register. Switch to Sign In for Driver or Administrator."
+                        return@OutlinedButton
                     }
-                )
-            },
-            enabled = !isGoogleSigningIn,
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = AccentBlue,
-                contentColor = BackgroundColor
-            ),
-            border = androidx.compose.foundation.BorderStroke(1.dp, AccentBlue),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .testTag("google_auth_button"),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                    errorMessage = null
+                    isGoogleSigningIn = true
+                    GoogleAuthHelper.onGoogleSignInClicked(
+                        context = context,
+                        credentialManager = credentialManager,
+                        onAuthSuccess = { fbUser ->
+                            viewModel.handleGoogleFirebaseUser(
+                                firebaseUser = fbUser,
+                                selectedRole = selectedRole,
+                                isSignUpMode = isSignUpMode
+                            ) { success, msg ->
+                                isGoogleSigningIn = false
+                                if (!success) errorMessage = msg
+                            }
+                        },
+                        onAuthError = { err ->
+                            isGoogleSigningIn = false
+                            errorMessage = err
+                        },
+                        scope = coroutineScope,
+                        onAuthCancelled = {
+                            isGoogleSigningIn = false
+                            Log.w("Auth", "Interactive Google Sign-In cancelled by user")
+                        }
+                    )
+                },
+                enabled = !isGoogleSigningIn,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = AccentBlue,
+                    contentColor = BackgroundColor
+                ),
+                border = androidx.compose.foundation.BorderStroke(1.dp, AccentBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .testTag("google_auth_button"),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Text(
-                    text = "G",
-                    color = BackgroundColor,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 20.sp,
-                    modifier = Modifier.padding(end = 12.dp)
-                )
-                Text(
-                    text = if (isSignUpMode) "Sign Up with Google" else "Sign In with Google",
-                    color = BackgroundColor,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "G",
+                        color = BackgroundColor,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 20.sp,
+                        modifier = Modifier.padding(end = 12.dp)
+                    )
+                    Text(
+                        text = if (isSignUpMode) "Sign Up with Google" else "Sign In with Google",
+                        color = BackgroundColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(14.dp))
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
         if (isSignUpMode) {
-            // 3-Step Parent & Child Registration Wizard (authenticates via Google in Step 1)
+            // The registration wizard also supports email-only accounts.
             OutlinedButton(
                 onClick = { showParentSignupWizard = true },
                 colors = ButtonDefaults.outlinedButtonColors(
@@ -440,18 +445,20 @@ fun LoginScreen(
                 )
             }
         } else {
-            var showEmailSignIn by remember(selectedRole) { mutableStateOf(selectedRole != UserRole.PARENT) }
+            var showEmailSignIn by remember(selectedRole, credentialManager) { mutableStateOf(credentialManager == null || selectedRole != UserRole.PARENT) }
 
-            TextButton(
-                onClick = { showEmailSignIn = !showEmailSignIn },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (showEmailSignIn) "Hide Email Sign-In" else "Sign in with email and password",
-                    color = TextSecondaryColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            if (credentialManager != null) {
+                TextButton(
+                    onClick = { showEmailSignIn = !showEmailSignIn },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (showEmailSignIn) "Hide Email Sign-In" else "Sign in with email and password",
+                        color = TextSecondaryColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             if (showEmailSignIn) {

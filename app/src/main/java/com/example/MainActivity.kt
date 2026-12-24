@@ -94,6 +94,16 @@ class MainActivity : ComponentActivity() {
         val rateLimitNotice by viewModel.rateLimitNotice.collectAsStateWithLifecycle()
         val snackbarHostState = remember { SnackbarHostState() }
 
+        LaunchedEffect(currentUser, currentRole) {
+          if (currentUser != null && currentRole != null && !viewModel.supportsCloudPush) {
+            snackbarHostState.showSnackbar(
+              message = "Keep Safiri open and online for live alerts. Background push is unavailable on this phone.",
+              actionLabel = "OK",
+              duration = androidx.compose.material3.SnackbarDuration.Long
+            )
+          }
+        }
+
         LaunchedEffect(rateLimitNotice) {
           val notice = rateLimitNotice
           if (!notice.isNullOrBlank()) {

@@ -947,7 +947,8 @@ fun ParentMeTab(viewModel: AppViewModel) {
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Choose how boarding and delay alerts reach you even on weak mobile data.",
+                text = if (viewModel.supportsCloudPush) "Choose how you receive boarding and delay alerts."
+                    else "Keep Safiri open and online for alerts. Background push is unavailable on this phone.",
                 color = TextSecondaryColor,
                 fontSize = 11.sp
             )
@@ -967,7 +968,7 @@ fun ParentMeTab(viewModel: AppViewModel) {
                         },
                         label = {
                             Text(
-                                text = channel.label,
+                                text = if (!viewModel.supportsCloudPush && channel == NotificationDeliveryChannel.PUSH) "In app" else channel.label,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1
