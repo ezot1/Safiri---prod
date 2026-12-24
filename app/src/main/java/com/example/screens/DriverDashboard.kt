@@ -291,6 +291,8 @@ fun DriverRouteTab(viewModel: AppViewModel) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = when {
+                            isLiveGpsActive && telemetrySourceLabel == "WAITING FOR GPS" ->
+                                "Waiting for a fresh location from your phone."
                             isLiveGpsActive ->
                                 "Lat ${"%.5f".format(driverGpsLat)}, Lng ${"%.5f".format(driverGpsLng)} • $driverSpeedKmh km/h"
                             hasDriverOperationalData ->

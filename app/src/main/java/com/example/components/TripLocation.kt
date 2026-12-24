@@ -1,6 +1,13 @@
 package com.example.components
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import com.example.hasPlayServices
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -25,6 +32,13 @@ internal fun FleetBusItem.hasRecentFix(now: Long): Boolean {
         longitude in -180.0..180.0 && (latitude != 0.0 || longitude != 0.0)
 }
 
+internal fun FleetBusItem.mapUri(now: Long): String? {
+    if (!hasRecentFix(now)) return null
+    // Only the numeric point is passed to a map chosen by the user.
+    val point = "%.6f,%.6f".format(java.util.Locale.ROOT, latitude, longitude)
+    return "geo:$point?q=$point"
+}
+
 @Composable
 fun TripLocation(buses: List<FleetBusItem>, modifier: Modifier = Modifier) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -34,9 +48,13 @@ fun TripLocation(buses: List<FleetBusItem>, modifier: Modifier = Modifier) {
             delay(5_000L)
         }
     }
+    val context = LocalContext.current
+    val googleMap = remember(context) {
+        context.hasPlayServices() && BuildConfig.GOOGLE_MAPS_API_KEY.isNotBlank()
+    }
     val recent = buses.filter { it.hasRecentFix(now) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (recent.isNotEmpty() && BuildConfig.GOOGLE_MAPS_API_KEY.isNotBlank()) {
+        if (recent.isNotEmpty() && googleMap) {
             AndroidView(
                 modifier = Modifier.fillMaxWidth().height(210.dp),
                 factory = { context ->
@@ -80,6 +98,20 @@ fun TripLocation(buses: List<FleetBusItem>, modifier: Modifier = Modifier) {
                 else -> "GPS updated $stamp • %.5f, %.5f".format(bus.latitude, bus.longitude)
             }
             Text(bus.plate + " • " + label, color = TextPrimaryColor)
+            if (!googleMap && bus.hasRecentFix(now)) {
+                TextButton(onClick = {
+                    val uri = bus.mapUri(System.currentTimeMillis()) ?: return@TextButton
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No map app found. Use the coordinates above.", Toast.LENGTH_LONG).show()
+                    } catch (_: SecurityException) {
+                        Toast.makeText(context, "Maps unavailable. Use the coordinates above.", Toast.LENGTH_LONG).show()
+                    }
+                }) {
+                    Text("Open bus location in your maps app")
+                }
+            }
         }
     }
 }
