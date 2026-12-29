@@ -1307,6 +1307,13 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
       for (const [kind,list] of Object.entries(rows)) await call(uid,"import",{kind,rows:list});
       await assert.rejects(call(uid,"import",{kind:"buses",rows:rows.buses}),/failed-precondition/);
     }
+    const legacy = db.doc("schools/"+second+"/drivers/legacy");
+    await legacy.set({name:"Legacy driver",email:"legacy@example.org",active:true,busPlate:"KDB 100F"});
+    await assert.rejects(call(second,"linkDriver",{id:"legacy",phone:"0700000001"}),/failed-precondition/);
+    await call(second,"linkDriver",{id:"legacy",phone:"0700000009"});
+    assert.equal((await legacy.get()).get("phone"),"254700000009");
+    assert.equal((await legacy.get()).get("busPlate"),"KDB 100F");
+    await assert.rejects(call(second,"linkDriver",{id:"legacy",phone:"0700000008"}),/failed-precondition/);
     const snap = await call(first,"dashboard");
     const crew = {bus:snap.buses[0].id,driver:snap.drivers[0].id,attendant:snap.attendants[0].id};
     await assert.rejects(call(second,"dispatch",crew),/failed-precondition/);

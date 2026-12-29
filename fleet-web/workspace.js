@@ -67,8 +67,13 @@ function dispatch(d){
 }
 function registry(d,kind,columns){
   const list=columns[kind], heading=title(kind);
+  const legacy=d.drivers.filter(driver=>driver.active&&!driver.phone);
+  const migration=kind==="drivers"&&legacy.length?card("Link existing drivers",
+    "<p>Verify the number with the driver first. Linking it enables phone sign-in and keeps their existing record.</p>"+
+    form("linkDriver",select("id","Driver",legacy.map(driver=>({...driver,name:driver.name+" · "+driver.email})))+
+      field("phone","Verified mobile","tel"),"Link driver phone")):"";
   return card("School records",'<div class="row">'+Object.keys(columns).map(k=>button(title(k)+" ("+d[k].length+")","kind",k,k===kind?"":"outline")).join("")+"</div>")+
-    card("Add to "+kind,form("manual",list.map(k=>field(k,k==="guardian"?"Guardian phone":title(k),k==="email"?"email":k==="capacity"?"number":"text")).join(""),"Preview record")+
+    migration+card("Add to "+kind,form("manual",list.map(k=>field(k,k==="guardian"?"Guardian phone":title(k),k==="email"?"email":k==="capacity"?"number":"text")).join(""),"Preview record")+
       '<div class="item row"><strong>Import up to 100 rows</strong>'+button("CSV template","csv")+button("Excel template","xlsx")+'</div>'+
       form("file",field("file","Use the "+kind+" template","file",'accept=".xlsx,.csv"'),"Preview file")+
       (kind==="students"?"<p>Register parents first. Use their phone numbers in the guardian column.</p>":"")+

@@ -14,7 +14,7 @@ This is a staging candidate for the verified owner of each independent school. T
 
 ## Boundaries
 
-- Fleet registration and deletion now require the callable. Update Android clients before enforcing the new rules. Older driver records without mobile numbers need verified reconciliation before dispatch. Do not delete historical records to work around a missing number.
+- Fleet registration and deletion now require the callable. Update Android clients before enforcing the new rules. In Registry, open Drivers to link an existing driver to a confirmed mobile number. This preserves the original ID and history, and refuses duplicate numbers or reassignment. Verify ownership before linking.
 - Imports are atomic, append-only batches of up to 100 records. Each registry supports up to 2,000 records for this pilot. Use the generated CSV or single-sheet XLSX template and store phone and admission identifiers as text. Files up to 512 KiB are parsed locally. Confirmed imports are validated again on the server.
 - Uploads are private JPEGs up to 512 KiB. An administrator must verify the contents and expiry dates. In-app reminders cover expired, missing and upcoming records within 30 days, using the Nairobi calendar. No outbound reminder messages are sent.
 - The overview refreshes once per minute while visible and idle. Stops come from the Android workspace. This is a coordinate plot without a live GPS feed. Crew assignments are operational records, not grants to child data. Headcounts and delays are manual. Do not rely on a zero count as evidence of individual handover.

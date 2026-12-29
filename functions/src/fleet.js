@@ -1,5 +1,6 @@
 const { kinds, checks, clean, day, dateOK, rosterKey, preview, reminders, blockers } = require("./fleet-policy");
 const { randomUUID } = require("node:crypto");
+const { normalizeKenyanPhone } = require("./payment-utils");
 
 module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async request => {
   const {uid, token} = request.auth || {};
@@ -71,6 +72,23 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       check(row, "Record unavailable. Refresh the dashboard.");
       return row;
     };
+    if (action === "linkDriver") {
+      // Only migrate a legacy record. Number changes and recycled accounts
+      // require a separate verified recovery process.
+      const drivers = await read("drivers");
+      const driver = find(drivers, input.id);
+      const phone = normalizeKenyanPhone(input.phone);
+      check(driver.active === true && !driver.phone && phone, "Select an active driver without a number and enter a valid mobile.");
+      check(!drivers.some(d => normalizeKenyanPhone(d.phone) === phone), "Phone already linked to another driver.");
+      const ref = access("driver", phone);
+      const existing = (await tx.get(ref)).data();
+      check(!existing || (existing.active === true && existing.schoolId === uid && existing.phone === phone &&
+        existing.role === "driver"), "Check the existing driver role first.");
+      if (!existing) tx.create(ref, {schoolId:uid,phone,active:true,role:"driver",at:stamp()});
+      tx.update(collection("drivers").doc(driver.id), {phone,updatedAt:stamp()});
+      audit(driver.id);
+      return {};
+    }
     if (action === "document" || action === "download") {
       const label = input.label;
       check(["licence","inspection","insurance"].includes(label), "Unknown document type.");
