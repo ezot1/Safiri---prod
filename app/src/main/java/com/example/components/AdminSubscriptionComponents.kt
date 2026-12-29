@@ -81,7 +81,7 @@ fun AppSubscriptionInactiveScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "SYSTEM SUBSCRIPTION INACTIVE",
+                text = "Fleet access paused",
                 color = RedAccent,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Black,
@@ -92,7 +92,12 @@ fun AppSubscriptionInactiveScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "No school fleet account is linked yet.",
+                text = when (currentRole) {
+                    UserRole.PARENT -> "Signed in as a parent"
+                    UserRole.ADMIN -> "Signed in as an administrator"
+                    UserRole.DRIVER -> "Signed in as a driver"
+                    else -> "Signed in"
+                },
                 color = TextSecondaryColor,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -119,7 +124,7 @@ fun AppSubscriptionInactiveScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Agreed Payment Overdue",
+                        text = "School subscription",
                         color = TextPrimaryColor,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -129,7 +134,7 @@ fun AppSubscriptionInactiveScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "The monthly SaaS subscription fee of $agreedAmount for this school bus fleet management platform has not been settled. Real-time GPS tracking, parent alerts, and driver dispatch are temporarily suspended.",
+                    text = "Safiri could not confirm an active school subscription. Live tracking, parent alerts and driver dispatch require an active subscription.",
                     color = TextSecondaryColor,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
@@ -195,6 +200,11 @@ fun AppSubscriptionInactiveScreen(
                 )
             }
 
+            if (!BuildConfig.DEBUG) {
+                TextButton(onClick = viewModel::signOut, modifier = Modifier.testTag("inactive_sign_out_btn")) {
+                    Text("Sign out", color = AccentBlue)
+                }
+            }
             if (BuildConfig.DEBUG) {
                 Spacer(modifier = Modifier.height(12.dp))
 

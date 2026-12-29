@@ -45,6 +45,32 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `common sign-in follows the stored role for each account`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val dao = com.example.database.AppDatabase.getDatabase(app).userDao()
+    val hash = com.example.viewmodel.AppViewModel.hashPassword("secret-test")
+    for (role in com.example.models.UserRole.entries) {
+      val email = "shared-login-${role.name.lowercase()}@example.org"
+      kotlinx.coroutines.runBlocking {
+        dao.insertUser(com.example.database.UserEntity(email, "Sample", role.name, "email", hash))
+      }
+      val vm = com.example.viewmodel.AppViewModel(app)
+      var result: Boolean? = null
+      vm.signIn(email,"secret-test") { success, _ -> result = success }
+      for (i in 1..100) {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        if (result != null) break
+        Thread.sleep(15)
+      }
+      assertEquals(true, result)
+      assertEquals(role, vm.currentRole.value)
+      assertEquals(email, vm.currentUser.value)
+      assertEquals(role, com.example.viewmodel.accountRole(role.name))
+    }
+    assertNull(com.example.viewmodel.accountRole("UNKNOWN"))
+  }
+
+  @Test
   fun `test sign-in with mismatching portal role is rejected`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val db = com.example.database.AppDatabase.getDatabase(context)
