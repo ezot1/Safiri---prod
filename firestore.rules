@@ -2,7 +2,8 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Access model for one school per database
+    // The original school uses the root collections. Public enrollment creates
+    // private school workspaces outside those collections and grants no legacy role.
     // users/{uid} holds a portal label, never an independent staff grant.
     // admins/{uid} and drivers/{uid} authorize staff. Drivers need an active
     // assignment. The verified platform owner can bootstrap the admin portal.
@@ -214,6 +215,46 @@ service cloud.firestore {
     }
 
     // --- COLLECTIONS ---
+
+    function verifiedAccount() {
+      return isSignedIn() && request.auth.token.email_verified == true &&
+             request.auth.token.email is string;
+    }
+
+    // A verified account may create one school. The path is its immutable
+    // Firebase UID. Names and email domains never establish membership.
+    match /schools/{uid} {
+      function ownsSchool() {
+        return verifiedAccount() && request.auth.uid == uid;
+      }
+      function validDetails() {
+        return incoming().keys().hasOnly(['ownerUid', 'name', 'administrator', 'createdAt']) &&
+               incoming().ownerUid == uid &&
+               isNonEmptyString(incoming().name, 2, 120) &&
+               incoming().name.matches('.*[^\\s].*') &&
+               isNonEmptyString(incoming().administrator, 2, 100) &&
+               incoming().administrator.matches('.*[^\\s].*');
+      }
+      allow get: if ownsSchool();
+      allow create: if ownsSchool() && validDetails() && incoming().createdAt == request.time;
+      allow update: if ownsSchool() && validDetails() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'administrator']);
+    }
+
+    // Let the verified recipient take up a pending request from older builds.
+    // Only the private workspace may be created. "approved" is never client writable.
+    match /school_requests/{id} {
+      function isRecipient() {
+        return verifiedAccount() && existing().status == 'pending' &&
+               existing().email == request.auth.token.email;
+      }
+      allow list: if isRecipient() && request.query.limit == 1;
+      allow update: if isRecipient() && incoming().status == 'registered' &&
+                       incoming().registeredAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'registeredAt']) &&
+                       !exists(/databases/$(database)/documents/schools/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/schools/$(request.auth.uid)).data.ownerUid == request.auth.uid;
+    }
 
     match /admins/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());

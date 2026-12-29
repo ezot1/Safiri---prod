@@ -1098,7 +1098,7 @@ fun AdminSettingsTab(
     ) {
         Spacer(modifier = Modifier.height(16.dp))
 
-        StaffManagement(drivers = false, owner = viewModel.isPlatformOwner)
+        StaffManagement(drivers = false)
         // Avatar
         Box(
             modifier = Modifier

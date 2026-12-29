@@ -292,6 +292,9 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
 
+        SchoolEntryButton { viewModel.enrollment.show() }
+        Spacer(modifier = Modifier.height(18.dp))
+
         // Section label
         Text(
             text = "CHOOSE YOUR ROLE",
@@ -338,7 +341,7 @@ fun LoginScreen(
         RoleCard(
             title = "School Administrator",
             description = if (isSignUpMode) {
-                "Request school registration or activate your account."
+                "Register a new school with your email."
             } else {
                 "Monitor the full fleet, manage rosters, send alerts."
             },
@@ -346,7 +349,10 @@ fun LoginScreen(
             selected = selectedRole == UserRole.ADMIN,
             accentColor = PurpleAccent,
             enabled = true,
-            onClick = { isSignUpMode = false; selectedRole = UserRole.ADMIN },
+            onClick = {
+                if (isSignUpMode) viewModel.enrollment.show()
+                else selectedRole = UserRole.ADMIN
+            },
             testTag = "role_admin_card"
         )
 
