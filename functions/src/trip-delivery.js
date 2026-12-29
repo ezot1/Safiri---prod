@@ -48,7 +48,13 @@ async function deliverTrip(db,messaging,ref,now=Date.now(),send=dispatchParentCh
     review.administrator!==profile.administrator||!t?.alerts?.some(a=>a.id===row.id)||
     (t.state!=="active" && row.type!=="resolved"))return;
   // External notifications contain no names, school, GPS or stop details.
-  const message="Safiri: "+row.type.replaceAll("_"," ")+". Open Safiri and check the trip. Contact the school if offline.";
+  const arrival=["approaching","arrived","reminder"].includes(row.type);
+  if(arrival && (!t.students.some(s=>s.id===row.student && ["expected","aboard"].includes(s.state) &&
+      row.phones.includes(s.guardian)) || (row.type!=="reminder" && now-row.at>45000)))return;
+  const message=arrival?(row.type==="reminder"?"Safiri: Trip started. Please prepare for pickup. / Safari imeanza.":
+    row.minutes===0?"Safiri: Bus at your stop. / Basi limefika.":
+      "Safiri: Bus ETA about "+row.minutes+" min. / Basi litafika baada ya takriban dakika "+row.minutes+"."):
+    "Safiri: "+row.type.replaceAll("_"," ")+". Open Safiri and check the trip. Contact the school if offline.";
   const failed=[];
   const recipients=await Promise.all(row.phones.map(async phone=>{
     const role=recipient(t,phone);
@@ -63,8 +69,8 @@ async function deliverTrip(db,messaging,ref,now=Date.now(),send=dispatchParentCh
       fetchImpl:(url,opts)=>fetch(url,{...opts,signal:AbortSignal.timeout(10000)})})
       .then(result=>{if(!result?.sms?.delivered)failed.push("sms");}).catch(()=>failed.push("sms")));
     if(link.device)tasks.push(messaging.send({token:link.device,
-      notification:{title:"Safiri",body:"Trip update. Open Safiri to review."},
-      android:{priority:"high",ttl:600000,notification:{tag:row.id}},
+      notification:{title:"Safiri",body:arrival?message:"Trip update. Open Safiri to review."},
+      android:{priority:"high",ttl:arrival?45000:600000,notification:{tag:row.id}},
       data:{type:"school_trip",recipientUid:link.uid,eventId:row.id}
     }).catch(()=>failed.push("push")));
     else failed.push("push");

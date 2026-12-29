@@ -1,3 +1,5 @@
+const tracking=require("./live-trip");
+const travel=require("./travel-absence");
 const { kinds, checks, clean, day, dateOK, rosterKey, preview, reminders, blockers } = require("./fleet-policy");
 const { manifest, applyEvent, SafetyError, canFinish } = require("./trip-policy");
 const { enqueue,activeAlerts } = require("./school-trips");
@@ -146,11 +148,25 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       }
       return {};
     }
+    if(action==="ackAbsence"){
+      check(typeof input.id==="string" && /^[a-zA-Z0-9_-]{1,128}$/.test(input.id),"Check absence ID.");
+      const notice=collection("absences").doc(input.id);
+      check((await tx.get(notice)).exists,"Notice unavailable.");
+      tx.update(notice,{acknowledged:true,acknowledgedAt:now()});
+      audit(input.id);
+      return {};
+    }
     const trips = await read("trips");
-    if (["update","finish","verify","resolveSOS","replace"].includes(action)) {
+    if (["update","finish","verify","resolveSOS","replace","approveRoute"].includes(action)) {
       const trip = find(trips,input.id);
       const ref = collection("trips").doc(trip.id);
-      if(action==="update"){
+      if(action==="approveRoute"){
+        try{
+          const events=tracking.interact(trip,input,{role:"owner"},now());
+          enqueue(tx,db,uid,trip,events);
+          tx.update(ref,{route:trip.route,alerts:trip.alerts,diversion:trip.diversion,anchor:trip.anchor,offRoute:false});
+        }catch(e){if(e instanceof SafetyError)check(false,e.message);throw e;}
+      } else if(action==="update"){
         check(!("aboard" in input) && Number.isInteger(input.delay) && input.delay>=0 && input.delay<=1440,
           "Enter a delay only. Attendance comes from the assigned attendant.");
         tx.update(ref,{delay:input.delay,updatedAt:stamp()});
@@ -219,9 +235,15 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       const coordinator=normalizeKenyanPhone(input.coordinator), headteacher=normalizeKenyanPhone(input.headteacher);
       check(coordinator && headteacher && new Set([coordinator,headteacher,d.phone,a.phone]).size===4,
         "Choose distinct crew, coordinator and headteacher contacts.");
-      let students;
+      const period=input.period;
+      check(["morning","afternoon"].includes(period),"Select morning or afternoon.");
+      const absences=(await tx.get(collection("absences").where("until",">=",today))).docs.map(d=>d.data());
+      let students,route;
       try {
         students=manifest(input,await read("students"),await read("parents"),trips,b);
+        students=students.filter(s=>!absences.some(a=>a.student===s.id&&a.guardian===s.guardian&&travel.matches(a,today,period)));
+        check(students.length,"No riders remain after scheduled absences.");
+        route=tracking.snapshotRoute(students,input.passengers,await read("stops"),b.plate);
       } catch(e) {
         if(e instanceof SafetyError)check(false,e.message);
         throw e;
@@ -239,7 +261,9 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
         tx.update(collection("buses").doc(bus), {defaultDriver:driver, defaultAttendant:attendant,
           updatedAt:stamp()});
       }
-      tx.create(ref,{students,coordinator,headteacher,alerts:[],bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
+      const departure={id:ref.id,alerts:[]};
+      enqueue(tx,db,uid,departure,students.map(s=>({type:"reminder",at:now(),student:s.id,phones:[s.guardian]})));
+      tx.create(ref,{route,period,date:today,useTracker:input.useTracker===true,students,coordinator,headteacher,alerts:departure.alerts,bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
         attendantName:a.name,driverPhone:d.phone,attendantPhone:a.phone,state:"active",
         temporary:input.remember !== true && Boolean(b.defaultDriver) &&
           (b.defaultDriver !== driver || b.defaultAttendant !== attendant),
@@ -248,9 +272,13 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       return {};
     }
     const summary = {name:profile.name,today,incidents:data.incidents,
-      trips:trips.map(({driverPhone,attendantPhone,...t}) => t), reminders:reminders(data,today)};
+      trips:trips.map(t=>{
+        const {driverPhone,attendantPhone,fixes,preferences,chat,...rest}=t;
+        return {...rest,tracking:tracking.live(t,"owner",null,now())};
+      }), reminders:reminders(data,today)};
     if (action === "monitor") return summary;
-    return {...summary,buses:data.buses,drivers:data.drivers,attendants:data.attendants,
+    const notices=await tx.get(collection("absences").where("until",">=",today));
+    return {...summary,absences:notices.docs.map(d=>({id:d.id,...d.data()})),buses:data.buses,drivers:data.drivers,attendants:data.attendants,
       parents:await read("parents"),students:await read("students"),stops:await read("stops")};
   });
 };

@@ -175,3 +175,10 @@ exports.tripAlert = onDocumentCreated({
 exports.checkHandovers = require("firebase-functions/v2/scheduler").onSchedule({
   schedule:"* * * * *",region:"europe-west1",maxInstances:1
 },async()=>deadlines(database));
+
+exports.trackerPosition = onCall(
+  { region:"us-central1", enforceAppCheck:true, maxInstances:10 },
+  require("./school-trips").tracker(database,{
+    auth:require("firebase-admin/auth").getAuth(), HttpsError
+  })
+);
