@@ -124,7 +124,7 @@ function record(t,input,who,now){
     const key=[s.guardian,s.stop,level].join("/");
     if(sent.has(key))continue;
     sent.add(key);
-    events.push({type:minutes===0?"arrived":"approaching",minutes,student:s.id,phones:[s.guardian],at:now});
+    events.push({type:minutes===0?"arrived":"approaching",minutes,fixAt:fix.at,bus:t.bus,student:s.id,phones:[s.guardian],at:now});
   }
   return events;
 }

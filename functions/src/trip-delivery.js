@@ -1,3 +1,4 @@
+const {FRESH}=require("./live-trip");
 const {rosterKey}=require("./fleet-policy");
 const {dispatchParentChannelBridge}=require("./notification-bridge");
 const {enqueue}=require("./school-trips");
@@ -49,8 +50,11 @@ async function deliverTrip(db,messaging,ref,now=Date.now(),send=dispatchParentCh
     (t.state!=="active" && row.type!=="resolved"))return;
   // External notifications contain no names, school, GPS or stop details.
   const arrival=["approaching","arrived","reminder"].includes(row.type);
+  const timed=arrival && row.type!=="reminder";
+  const expiresAt=(row.fixAt??row.at)+FRESH;
+  if(timed && (now>=expiresAt || (row.bus!=null && row.bus!==t.bus)))return;
   if(arrival && (!t.students.some(s=>s.id===row.student && ["expected","aboard"].includes(s.state) &&
-      row.phones.includes(s.guardian)) || (row.type!=="reminder" && now-row.at>45000)))return;
+      row.phones.includes(s.guardian))))return;
   const message=arrival?(row.type==="reminder"?"Safiri: Trip started. Please prepare for pickup. / Safari imeanza.":
     row.minutes===0?"Safiri: Bus at your stop. / Basi limefika.":
       "Safiri: Bus ETA about "+row.minutes+" min. / Basi litafika baada ya takriban dakika "+row.minutes+"."):
@@ -70,7 +74,7 @@ async function deliverTrip(db,messaging,ref,now=Date.now(),send=dispatchParentCh
       .then(result=>{if(!result?.sms?.delivered)failed.push("sms");}).catch(()=>failed.push("sms")));
     if(link.device)tasks.push(messaging.send({token:link.device,
       notification:{title:"Safiri",body:arrival?message:"Trip update. Open Safiri to review."},
-      android:{priority:"high",ttl:arrival?45000:600000,notification:{tag:row.id}},
+      android:{priority:"high",ttl:timed?expiresAt-now:arrival?FRESH:600000,notification:{tag:row.id}},
       data:{type:"school_trip",recipientUid:link.uid,eventId:row.id}
     }).catch(()=>failed.push("push")));
     else failed.push("push");
