@@ -155,6 +155,8 @@ class AppViewModel internal constructor(
     val isFirestoreEnabled: Boolean
         get() = firestore != null
 
+    internal val enrollment = SchoolEnrollment(viewModelScope, { firebaseAuth }, { firestore })
+
     private val supabaseStorageRepository by lazy {
         SupabaseStorageRepository()
     }
@@ -1370,6 +1372,8 @@ class AppViewModel internal constructor(
             throw IllegalStateException(failureMessage, error)
         }
 
+        // Email delivery is retryable and must never roll back a saved registration.
+        enrollment.sendVerification(firebaseUser)
         return firebaseUser
     }
 
@@ -1525,6 +1529,13 @@ class AppViewModel internal constructor(
                 }
                 val profile = profileResult.getOrNull()
                 if (profile == null) {
+                    // New school owners have no role in the original school.
+                    if (role == UserRole.ADMIN && auth.currentUser?.uid == firebaseUser.uid) {
+                        recordSignInAttempt(trimmedEmail, success = true)
+                        enrollment.show()
+                        onComplete(true, "Open your school.")
+                        return@launch
+                    }
                     auth.signOut()
                     recordSignInAttempt(trimmedEmail, success = false)
                     onComplete(false, "Your account profile is missing. Contact your school administrator.")
@@ -3968,13 +3979,22 @@ class AppViewModel internal constructor(
 
     private fun setupFirebaseAuthListener() {
         try {
+            var restoredUid = firebaseAuth?.currentUser?.uid
             val listener = FirebaseAuth.AuthStateListener { auth ->
                 val fbUser = auth.currentUser
+                val restoring = restoredUid != null && restoredUid == fbUser?.uid
+                restoredUid = null
+                enrollment.bind(fbUser)
                 if (fbUser != null) {
                     val email = fbUser.email?.trim()?.lowercase()
                     if (email != null) {
                         viewModelScope.launch {
-                            val remoteProfile = firestoreRepository?.getUserProfile(fbUser.uid)?.getOrNull()
+                            val result = firestoreRepository?.getUserProfile(fbUser.uid)
+                            val remoteProfile = result?.getOrNull()
+                            if (restoring && result?.isSuccess == true && remoteProfile == null &&
+                                auth.currentUser?.uid == fbUser.uid && !enrollment.state.value.open) {
+                                enrollment.show()
+                            }
                             if (remoteProfile != null && auth.currentUser?.uid == fbUser.uid) {
                                 val roleStr = remoteProfile.role
                                 val userRole = when (roleStr) {

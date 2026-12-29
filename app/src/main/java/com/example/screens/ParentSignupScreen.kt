@@ -1007,7 +1007,7 @@ fun ParentSignupScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Start Live Tracking",
+                                        text = if (verifiedGoogleEmail.isBlank()) "Create account & send link" else "Create account",
                                         color = BackgroundColor,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold

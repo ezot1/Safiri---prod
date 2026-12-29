@@ -43,6 +43,9 @@ import com.example.models.UserRole
 import com.example.screens.AdminDashboard
 import com.example.screens.DriverDashboard
 import com.example.screens.LoginScreen
+import com.example.screens.SchoolPortal
+import com.example.screens.AccountActions
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.screens.ParentDashboard
 import com.example.security.configureAppCheck
 import com.example.ui.theme.AppThemeMode
@@ -89,6 +92,12 @@ class MainActivity : ComponentActivity() {
           }
         }
         val currentRole by viewModel.currentRole.collectAsStateWithLifecycle()
+        val enrollment = viewModel.enrollment
+        val account by enrollment.state.collectAsStateWithLifecycle()
+        LifecycleResumeEffect(account.uid) {
+          if (account.uid != null && !account.verified && !account.busy) enrollment.refresh()
+          onPauseOrDispose { }
+        }
         val subscriptionStatus by viewModel.subscriptionStatus.collectAsStateWithLifecycle()
         val showAiDialog by viewModel.showAiAssistantDialog.collectAsStateWithLifecycle()
         val rateLimitNotice by viewModel.rateLimitNotice.collectAsStateWithLifecycle()
@@ -119,35 +128,44 @@ class MainActivity : ComponentActivity() {
         ) { innerPadding ->
           val modifier = Modifier.padding(innerPadding)
           Box(modifier = Modifier.fillMaxSize()) {
-            if (currentUser == null || currentRole == null) {
+            if (account.open) {
+              SchoolPortal(account, enrollment, currentUser != null && currentRole != null,
+                onSignOut = { viewModel.signOut() }, modifier = modifier)
+            } else if (currentUser == null || currentRole == null) {
               LoginScreen(viewModel = viewModel, modifier = modifier)
-            } else if (subscriptionStatus == SubscriptionStatus.INACTIVE) {
-              Column(modifier.fillMaxSize()) {
-                when (currentRole) {
-                  UserRole.DRIVER -> com.example.screens.DriverEmergency(viewModel, showButton = true)
-                  UserRole.ADMIN -> com.example.screens.AdminSOSResolutionBanner(viewModel)
-                  else -> Unit
-                }
-                Box(Modifier.weight(1f)) {
-                  AppSubscriptionInactiveScreen(viewModel = viewModel, modifier = Modifier.fillMaxSize())
-                }
-              }
             } else {
-              when (currentRole) {
-                UserRole.PARENT -> ParentDashboard(viewModel = viewModel, modifier = modifier)
-                UserRole.DRIVER -> DriverDashboard(viewModel = viewModel, modifier = modifier)
-                UserRole.ADMIN -> AdminDashboard(viewModel = viewModel, modifier = modifier)
-                else -> {}
+              Column(modifier.fillMaxSize()) {
+                if (account.uid != null && account.email.equals(currentUser, ignoreCase = true)) {
+                  AccountActions(account, enrollment)
+                }
+                if (subscriptionStatus == SubscriptionStatus.INACTIVE) {
+                  when (currentRole) {
+                    UserRole.DRIVER -> com.example.screens.DriverEmergency(viewModel, showButton = true)
+                    UserRole.ADMIN -> com.example.screens.AdminSOSResolutionBanner(viewModel)
+                    else -> Unit
+                  }
+                  Box(Modifier.weight(1f)) {
+                    AppSubscriptionInactiveScreen(viewModel = viewModel, modifier = Modifier.fillMaxSize())
+                  }
+                } else {
+                  val content = Modifier.weight(1f).fillMaxSize()
+                  when (currentRole) {
+                    UserRole.PARENT -> ParentDashboard(viewModel = viewModel, modifier = content)
+                    UserRole.DRIVER -> DriverDashboard(viewModel = viewModel, modifier = content)
+                    UserRole.ADMIN -> AdminDashboard(viewModel = viewModel, modifier = content)
+                    else -> {}
+                  }
+                }
               }
             }
 
-            if (currentUser != null && currentRole != null) {
+            if (!account.open && currentUser != null && currentRole != null) {
               MovableAiAssistantFab(
                 onClick = { viewModel.openAiAssistantDialog() }
               )
             }
 
-            if (showAiDialog) {
+            if (!account.open && showAiDialog) {
               SafiriAIAssistantDialog(
                 viewModel = viewModel,
                 onDismiss = { viewModel.dismissAiAssistantDialog() }
