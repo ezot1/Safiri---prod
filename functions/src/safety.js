@@ -151,3 +151,12 @@ exports.schoolIdentity = onCall(
     HttpsError,
   }),
 );
+
+exports.schoolFleet = onCall(
+  { region: "us-central1", enforceAppCheck: true, maxInstances: 5 },
+  require("./fleet")(database, {
+    auth: require("firebase-admin/auth").getAuth(),
+    stamp: () => require("firebase-admin/firestore").FieldValue.serverTimestamp(),
+    HttpsError,
+  }),
+);

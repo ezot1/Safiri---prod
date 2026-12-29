@@ -116,7 +116,7 @@ module.exports = function identity(db, { HttpsError, stamp, auth }) {
       const role = data.role;
       if (!phone || !["parent", "driver", "attendant"].includes(role) ||
           !["assign", "revoke"].includes(action)) throw invalid("Check role and phone.");
-      const key = require("node:crypto").createHash("sha256").update(JSON.stringify([uid,phone,role])).digest("hex");
+      const key = require("./fleet-policy").rosterKey(uid, phone, role);
       const entry = roster.doc(key);
       const existing = (await tx.get(entry)).data();
       if (action === "assign") {

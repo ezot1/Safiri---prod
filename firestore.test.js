@@ -1216,14 +1216,23 @@ test("school owners manage isolated buses, drivers, and stops; parents need veri
   await assertFails(parent.collection("school_codes").get());
   await assertFails(otherOwner.doc("school_codes/" + code).delete());
 
-  // Isolated buses, drivers, stops
-  await assertSucceeds(owner.doc("schools/schoolA/buses/bus1").set({
+  // Only the callable may write fleet and assignment state
+  for (const path of ["buses/bus1", "drivers/drv1", "trips/t1", "incidents/i1",
+    "buses/bus1/documents/insurance","students/s1","attendants/a1","parents/p1"]) {
+    const ref = owner.doc("schools/schoolA/" + path);
+    await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(ref.path).set({active:true}));
+    await assertFails(ref.update({active:false}));
+    await assertFails(ref.delete());
+    if (path === "buses/bus1" || path === "drivers/drv1") await assertSucceeds(ref.get());
+    else await assertFails(ref.get());
+  }
+  await assertFails(owner.doc("schools/schoolA/buses/bus1").set({
     plate: "KDG 101A", capacity: 32, active: true, createdAt: timestamp(), updatedAt: timestamp(),
   }));
   await assertFails(otherOwner.doc("schools/schoolA/buses/bus1").get());
   await assertFails(parent.doc("schools/schoolA/buses/bus1").get());
 
-  await assertSucceeds(owner.doc("schools/schoolA/drivers/drv1").set({
+  await assertFails(owner.doc("schools/schoolA/drivers/drv1").set({
     name: "Grace Wanjiku", email: "grace@sunrise.ke", busPlate: "KDG 101A",
     active: true, createdAt: timestamp(), updatedAt: timestamp(),
   }));
@@ -1270,4 +1279,54 @@ test("school owners manage isolated buses, drivers, and stops; parents need veri
   await assertFails(owner.collection("schools/schoolA/members").get());
   // Never grants root admin access
   await assertFails(owner.collection("students").get());
+});
+
+test("schoolFleet isolates identical rosters and serializes competing dispatches", async () => {
+  const assert = require("node:assert/strict");
+  const {initializeApp, deleteApp} = require("firebase-admin/app");
+  const {getFirestore,FieldValue} = require("firebase-admin/firestore");
+  const app = initializeApp({projectId:PROJECT_ID},"fleet-test");
+  const db = getFirestore(app);
+  try {
+    const api = require("./functions/src/fleet")(db, {
+      HttpsError:Error, stamp:()=>FieldValue.serverTimestamp(),
+      auth:{getUser:async uid=>({email:uid+"@example.org",emailVerified:true,tokensValidAfterTime:"2025-01-01"})},
+      now:()=>Date.parse("2027-02-01T05:00:00Z"),
+    });
+    const call = (uid,action,data={}) => api({auth:{uid,token:{email:uid+"@example.org",email_verified:true,
+      auth_time:1800000000}},data:{schoolId:uid,action,...data}});
+    const first = "fleetA", second = "fleetB";
+    const rows = {buses:[{plate:"KDB 100F",capacity:22}],
+      drivers:[{name:"Test driver",email:"driver@example.org",phone:"0700000001"}],
+      attendants:[{name:"Test attendant",phone:"0700000002"}]};
+    for (const uid of [first,second]) {
+      const profile = {ownerUid:uid,name:"School",administrator:"Admin"};
+      await db.doc("schools/"+uid).set(profile);
+      await assert.rejects(call(uid,"dashboard"),/permission-denied/);
+      await db.doc("school_verifications/"+uid).set({...profile,status:"approved"});
+      for (const [kind,list] of Object.entries(rows)) await call(uid,"import",{kind,rows:list});
+      await assert.rejects(call(uid,"import",{kind:"buses",rows:rows.buses}),/failed-precondition/);
+    }
+    const snap = await call(first,"dashboard");
+    const crew = {bus:snap.buses[0].id,driver:snap.drivers[0].id,attendant:snap.attendants[0].id};
+    await assert.rejects(call(second,"dispatch",crew),/failed-precondition/);
+    await call(first,"service",{bus:crew.bus,due:"2027-04-01",notes:"Oil change"});
+    await call(first,"check",{bus:crew.bus,checks:{brakes:true,tyres:true,lights:true,seatbelts:true,exits:true}});
+    const upload = (label,expiry) => call(first,"document",{label,expiry,id:label==="licence"?crew.driver:crew.bus,
+      file:"data:image/jpeg;base64,/9j/"+ "A".repeat(400)});
+    for (const label of ["insurance","inspection"]) await upload(label,"2027-06-01");
+    await upload("licence","2027-01-31");
+    await assert.rejects(call(first,"dispatch",crew),/failed-precondition/);
+    await upload("licence","2027-06-01");
+    const attempts = await Promise.allSettled([call(first,"dispatch",crew),call(first,"dispatch",crew)]);
+    require("node:assert/strict").equal(attempts.filter(r=>r.status==="fulfilled").length,1);
+    const active = (await call(first,"monitor")).trips[0];
+    require("node:assert/strict").equal((await call(second,"monitor")).trips.length,0);
+    await call(first,"update",{id:active.id,aboard:8,delay:10});
+    await assert.rejects(call(first,"finish",{id:active.id}),/failed-precondition/);
+    await call(first,"report",{bus:crew.bus,detail:"Mechanical problem"});
+    const issue = (await call(first,"monitor")).incidents[0];
+    await call(first,"acknowledge",{id:issue.id});
+    await call(first,"resolve",{id:issue.id,resolution:"Checked and repaired"});
+  } finally { await deleteApp(app); }
 });

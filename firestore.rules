@@ -251,35 +251,13 @@ service cloud.firestore {
       allow update: if ownsSchool() && validDetails() &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'administrator', 'joinCode', 'updatedAt']);
 
+      // Fleet writes, dispatch and document access require schoolFleet.
+      // Client writes could otherwise bypass the dispatch transaction.
       match /buses/{busId} {
-        function validBus() {
-          return incoming().keys().hasAll(['plate', 'capacity', 'active', 'updatedAt']) &&
-                 incoming().keys().hasOnly(['plate', 'capacity', 'active', 'createdAt', 'updatedAt']) &&
-                 isNonEmptyString(incoming().plate, 2, 24) &&
-                 incoming().capacity is int && incoming().capacity >= 1 && incoming().capacity <= 120 &&
-                 incoming().active is bool &&
-                 isValidTimestamp(incoming().updatedAt) &&
-                 (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
-        }
         allow get, list: if ownsSchool() && schoolApproved(uid);
-        allow create, update: if ownsSchool() && schoolApproved(uid) && isValidId(busId) && validBus();
-        allow delete: if ownsSchool() && isValidId(busId);
       }
-
       match /drivers/{driverId} {
-        function validSchoolDriver() {
-          return incoming().keys().hasAll(['name', 'email', 'busPlate', 'active', 'updatedAt']) &&
-                 incoming().keys().hasOnly(['name', 'email', 'busPlate', 'active', 'createdAt', 'updatedAt']) &&
-                 isNonEmptyString(incoming().name, 2, 100) &&
-                 isNonEmptyString(incoming().email, 3, 160) &&
-                 (incoming().busPlate == '' || isNonEmptyString(incoming().busPlate, 2, 24)) &&
-                 incoming().active is bool &&
-                 isValidTimestamp(incoming().updatedAt) &&
-                 (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
-        }
         allow get, list: if ownsSchool() && schoolApproved(uid);
-        allow create, update: if ownsSchool() && schoolApproved(uid) && isValidId(driverId) && validSchoolDriver();
-        allow delete: if ownsSchool() && isValidId(driverId);
       }
 
       match /stops/{stopId} {

@@ -62,6 +62,7 @@ internal fun SchoolWorkspaceSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        FleetMonitor(repo, schoolUid)
         // Parent Join Code Card
         Column(
             modifier = Modifier
@@ -187,12 +188,11 @@ internal fun SchoolWorkspaceSection(
             )
             WorkspaceTab.DRIVERS -> SchoolDriversPane(
                 drivers = drivers,
-                busPlates = buses.map { it.plate },
                 busy = busy,
-                onAdd = { name, email, plate ->
+                onAdd = { name, email, phone ->
                     busy = true
                     scope.launch {
-                        repo.addDriver(schoolUid, name, email, plate)
+                        repo.addDriver(schoolUid, name, email, phone)
                             .onSuccess { feedback = "Driver added." }
                             .onFailure { feedback = it.message ?: "Could not add driver." }
                         busy = false
@@ -309,14 +309,13 @@ private fun SchoolBusesPane(
 @Composable
 private fun SchoolDriversPane(
     drivers: List<SchoolDriverRecord>,
-    busPlates: List<String>,
     busy: Boolean,
     onAdd: (String, String, String) -> Unit,
     onDelete: (SchoolDriverRecord) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var plate by remember { mutableStateOf(busPlates.firstOrNull().orEmpty()) }
+    var phone by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -337,17 +336,18 @@ private fun SchoolDriversPane(
             modifier = Modifier.fillMaxWidth().testTag("school_driver_email_input")
         )
         OutlinedTextField(
-            value = plate,
-            onValueChange = { plate = it.take(24).uppercase() },
-            label = { Text("Assigned bus plate (optional)") },
+            value = phone,
+            onValueChange = { phone = it.take(20) },
+            label = { Text("Driver mobile number") },
             singleLine = true,
             enabled = !busy,
-            modifier = Modifier.fillMaxWidth().testTag("school_driver_plate_input")
+            modifier = Modifier.fillMaxWidth().testTag("school_driver_phone_input")
         )
         Button(
-            enabled = !busy && name.trim().length >= 2 && email.contains("@"),
+            enabled = !busy && phone.isNotBlank() && name.trim().length >= 2 && email.contains("@"),
             onClick = {
-                onAdd(name.trim(), email.trim(), plate.trim())
+                onAdd(name.trim(), email.trim(), phone.trim())
+                phone = ""
                 name = ""
                 email = ""
             },
@@ -355,7 +355,7 @@ private fun SchoolDriversPane(
         ) {
             Icon(Icons.Filled.Add, contentDescription = "Add driver", modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Add driver")
+            Text("Add driver and enable phone access")
         }
 
         if (drivers.isEmpty()) {
@@ -522,4 +522,54 @@ private fun WorkspaceRowCard(
             Icon(Icons.Filled.Delete, contentDescription = deleteDescription, tint = RedAccent)
         }
     }
+}
+
+@Composable
+private fun FleetMonitor(repo: SchoolWorkspaceRepository, uid: String) {
+    var overview by remember(uid) { mutableStateOf<Map<*, *>?>(null) }
+    var error by remember(uid) { mutableStateOf("") }
+    var refresh by remember { mutableIntStateOf(0) }
+    var updating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(uid, refresh) {
+        while (true) {
+            try {
+                overview = repo.fleet(uid, "monitor")
+                error = ""
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                overview = null
+                error = "Fleet status unavailable. Check access and connection."
+            }
+            kotlinx.coroutines.delay(60000)
+        }
+    }
+    fun rows(name: String) = (overview?.get(name) as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+    Text("Fleet status", fontWeight = FontWeight.Bold, color = TextPrimaryColor)
+    if (error.isNotBlank()) Text(error, color = TextPrimaryColor)
+    for (issue in rows("incidents")) {
+        Text("${issue["plate"]} • ${issue["detail"]}", color = MaterialTheme.colorScheme.error)
+        if (issue["state"] == "open") {
+            Button(enabled = !updating, onClick = {
+                scope.launch {
+                    updating = true
+                    try {
+                        repo.fleet(uid, "acknowledge", mapOf("id" to issue["id"].toString()))
+                        refresh++
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { error = "Acknowledgement failed. Refresh to check status." }
+                    finally { updating = false }
+                }
+            }) { Text("Acknowledge incident") }
+        } else Text("Acknowledged • awaiting resolution", color = TextSecondaryColor)
+    }
+    if (overview != null) {
+        Text("${rows("trips").size} active trips • ${rows("incidents").size} open incidents", color = TextPrimaryColor)
+        for (trip in rows("trips")) Text(
+            "${trip["plate"]} • ${trip["aboard"]} aboard • ${trip["delay"]} min delay", color = TextSecondaryColor)
+        val reminders = rows("reminders")
+        Text("${reminders.size} document and service reminders", color = TextPrimaryColor)
+        reminders.take(5).forEach { Text("${it["name"]} • ${it["label"]} • ${it["due"]}", color = TextSecondaryColor) }
+    }
+    TextButton(onClick = { refresh++ }) { Text("Refresh fleet") }
 }
