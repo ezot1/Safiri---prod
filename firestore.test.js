@@ -1318,9 +1318,11 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await upload("licence","2027-01-31");
     await assert.rejects(call(first,"dispatch",crew),/failed-precondition/);
     await upload("licence","2027-06-01");
+    crew.remember = true;
     const attempts = await Promise.allSettled([call(first,"dispatch",crew),call(first,"dispatch",crew)]);
     require("node:assert/strict").equal(attempts.filter(r=>r.status==="fulfilled").length,1);
     const active = (await call(first,"monitor")).trips[0];
+    assert.equal((await call(first,"dashboard")).buses[0].defaultDriver,crew.driver);
     require("node:assert/strict").equal((await call(second,"monitor")).trips.length,0);
     await call(first,"update",{id:active.id,aboard:8,delay:10});
     await assert.rejects(call(first,"finish",{id:active.id}),/failed-precondition/);
@@ -1328,5 +1330,13 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     const issue = (await call(first,"monitor")).incidents[0];
     await call(first,"acknowledge",{id:issue.id});
     await call(first,"resolve",{id:issue.id,resolution:"Checked and repaired"});
+    await call(first,"update",{id:active.id,aboard:0,delay:5});
+    await call(first,"finish",{id:active.id});
+    await call(first,"import",{kind:"attendants",rows:[{name:"Replacement",phone:"0700000003"}]});
+    const substitute = (await call(first,"dashboard")).attendants.find(a=>a.id!==crew.attendant);
+    await call(first,"dispatch",{...crew,attendant:substitute.id,remember:false});
+    const next = await call(first,"dashboard");
+    assert.equal(next.trips[0].temporary,true);
+    assert.equal(next.buses[0].defaultAttendant,crew.attendant);
   } finally { await deleteApp(app); }
 });

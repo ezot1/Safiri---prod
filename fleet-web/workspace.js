@@ -58,8 +58,9 @@ function readiness(d){
 }
 function dispatch(d){
   return card("Start a trip","<p>Both crew members must have active school roles. Check documents and complete today’s safety checklist before dispatch.</p>"+
-    form("dispatch",select("bus","Bus",d.buses,"plate")+select("driver","Driver",d.drivers)+select("attendant","Attendant",d.attendants),"Start trip"))+
-    d.trips.map(t=>card(t.plate+" · "+t.driverName+" / "+t.attendantName,
+    form("dispatch",select("bus","Bus",d.buses,"plate")+select("driver","Driver",d.drivers)+select("attendant","Attendant",d.attendants)+
+    '<label class="wide"><input type="checkbox" name="remember">Save this crew as the default for this bus. Leave unchecked for a single trip.</label>',"Start trip"))+
+    d.trips.map(t=>card(t.plate+" · "+t.driverName+" / "+t.attendantName+(t.temporary?" · Replacement crew":""),
       form("update",field("aboard","On board","number",`min="0" max="${Number(t.capacity)}" value="${Number(t.aboard)}"`)+
       field("delay","Minutes late","number",`min="0" max="1440" value="${Number(t.delay)}"`),"Update",t.id)+
       '<div class="item">'+(t.aboard===0?button("Confirm empty and end trip","finish",t.id):"<p>Confirm zero on board before closing.</p>")+"</div>")).join("");
@@ -138,7 +139,20 @@ export function mount(api,{columns,template,parseFile}){
     page=target.dataset.page;
     draw();
   };
-  view.oninput=()=>{
+  view.onchange=e=>{
+    const f=e.target.form;
+    if(f?.dataset.op==="dispatch" && e.target.name==="bus"){
+      const bus=data.buses.find(b=>b.id===e.target.value);
+      f.elements.driver.value=bus?.defaultDriver||"";
+      f.elements.attendant.value=bus?.defaultAttendant||"";
+      f.elements.remember.checked=false;
+    }
+  };
+  view.oninput=e=>{
+    if(e.target.form?.dataset.op==="update"){
+      const end=e.target.closest("article").querySelector('[data-action="finish"]');
+      if(end)end.disabled=true;
+    }
     dirty=true;
     if(el("preview")){pending=null;el("preview").replaceChildren();}
   };
@@ -151,6 +165,7 @@ export function mount(api,{columns,template,parseFile}){
         el("preview").replaceChildren();
         return preview(action==="manual"?[input]:await parseFile(input.file,kind));
       }
+      if(action==="dispatch")input.remember=f.elements.remember.checked;
       if(action==="document"){
         if(input.file.size>524288||input.file.type!=="image/jpeg")throw Error("Use a JPEG up to 512 KB.");
         input.file=await new Promise((resolve,reject)=>{
@@ -204,7 +219,7 @@ export function mount(api,{columns,template,parseFile}){
     active=false;
     clearInterval(timer);
     nav.replaceChildren();view.replaceChildren();
-    view.onsubmit=view.onclick=view.oninput=nav.onclick=el("refresh").onclick=null;
+    view.onsubmit=view.onclick=view.oninput=view.onchange=nav.onclick=el("refresh").onclick=null;
     el("school").textContent="";
     notice("");
     data=pending=null;

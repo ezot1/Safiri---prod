@@ -164,10 +164,16 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       const reasons = blockers(data,{bus,driver,attendant},today);
       check(!reasons.length, reasons.join(". "));
       const ref = collection("trips").doc(randomUUID());
+      if (input.remember === true) {
+        tx.update(collection("buses").doc(bus), {defaultDriver:driver, defaultAttendant:attendant,
+          updatedAt:stamp()});
+      }
       tx.create(ref,{bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
         attendantName:a.name,driverPhone:d.phone,attendantPhone:a.phone,state:"active",
+        temporary:input.remember !== true && Boolean(b.defaultDriver) &&
+          (b.defaultDriver !== driver || b.defaultAttendant !== attendant),
         started:new Date(now()).toISOString(),aboard:0,delay:0,createdAt:stamp()});
-      audit(ref.id);
+      audit(ref.id,{bus,driver,attendant,remember:input.remember === true});
       return {};
     }
     const summary = {name:profile.name,today,incidents:data.incidents,
