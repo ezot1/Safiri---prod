@@ -1,0 +1,70 @@
+name: Safiri iOS Simulator
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-simulator.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  swift-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse all Swift sources and property lists
+        run: |
+          swiftc -frontend -parse ios/Safiri/*.swift
+          python3 - <<'PYTHON'
+          import plistlib, pathlib
+          for name in ['Info.plist', 'Safiri.entitlements']:
+              plistlib.loads((pathlib.Path('ios/Safiri') / name).read_bytes())
+          PYTHON
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Xcode version
+        run: xcodebuild -version
+      - name: Fetch and verify XcodeGen
+        timeout-minutes: 3
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 45 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo '090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d xcg
+          dirname "$(find "$RUNNER_TEMP/xcg" -type f -name xcodegen -print -quit)" >> "$GITHUB_PATH"
+      - name: Generate Safiri project
+        run: xcodegen generate
+      - name: Resolve Firebase packages
+        run: xcodebuild -resolvePackageDependencies -project Safiri.xcodeproj -scheme Safiri -derivedDataPath "$RUNNER_TEMP/Derived"
+      - name: Build unsigned app for Simulator
+        run: |
+          xcodebuild -quiet -project Safiri.xcodeproj -scheme Safiri -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Derived" \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS='arm64 x86_64' build
+      - name: Verify and package app
+        run: |
+          cd "$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator"
+          plutil -lint Safiri.app/Info.plist
+          lipo Safiri.app/Safiri -info
+          lipo Safiri.app/Safiri -verify_arch arm64 x86_64
+          ditto -c -k --keepParent Safiri.app "$RUNNER_TEMP/Safiri-Simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Safiri-iOS-Simulator
+          path: ${{ runner.temp }}/Safiri-Simulator.zip
+          if-no-files-found: error
+          retention-days: 14
