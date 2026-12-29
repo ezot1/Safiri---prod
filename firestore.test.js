@@ -1124,3 +1124,60 @@ test("Open staff sessions receive changes to their own approval records", async 
     }
   }
 });
+
+const newSchoolUser = (uid, verified = true) => testEnv.authenticatedContext(uid, {
+  email: uid + "@example.org", email_verified: verified,
+}).firestore();
+const timestamp = () => require("firebase/firestore").serverTimestamp();
+const schoolData = uid => ({
+  ownerUid: uid, name: "New School", administrator: "A. User", createdAt: timestamp(),
+});
+test("school opening requires verified email and never authorizes another school's records", async () => {
+  const uid = "newowner";
+  const user = newSchoolUser(uid);
+  const path = "schools/" + uid;
+  for (const other of [testEnv.unauthenticatedContext().firestore(), newSchoolUser(uid, false), newSchoolUser("outsider")]) {
+    await assertFails(other.doc(path).set(schoolData(uid)));
+    await assertFails(other.doc(path).get());
+  }
+  await assertFails(user.doc(path).set({...schoolData(uid), role: "ADMIN"}));
+  await assertFails(user.doc(path).set({...schoolData(uid), name: "   "}));
+  await assertFails(user.doc(path).set(schoolData("other")));
+  await assertSucceeds(user.doc(path).get());
+  await assertSucceeds(user.doc(path).set(schoolData(uid)));
+  await assertSucceeds(user.doc(path).get());
+  await assertSucceeds(user.doc(path).update({name:"Updated School"}));
+  await assertFails(user.doc(path).update({ownerUid:"other"}));
+  await assertFails(user.doc(path).delete());
+  await assertFails(user.collection("schools").get());
+  await assertSucceeds(newSchoolUser("other").doc("schools/other").set(schoolData("other")));
+  await assertFails(newSchoolUser("other").doc(path).get());
+  await assertFails(newSchoolUser(uid, false).doc(path).get());
+  await assertFails(user.doc("admins/" + uid).set({uid}));
+  await assertFails(user.collection("students").get());
+  await assertFails(user.collection("fleet_buses").get());
+  await assertFails(user.doc("school_access/main").get());
+});
+
+test("only a verified recipient can convert a pending application, atomically and without legacy approval", async () => {
+  const uid = "applicant", email = uid + "@example.org";
+  const path = "school_requests/pending1";
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(path).set({
+    status:"pending", schoolName:"New School", email, name:"A. User"
+  }));
+  const user = newSchoolUser(uid);
+  const query = db => db.collection("school_requests").where("email","==",email).where("status","==","pending");
+  await assertFails(query(newSchoolUser(uid, false)).limit(1).get());
+  await assertFails(query(newSchoolUser("wrong")).limit(1).get());
+  await assertFails(query(user).get());
+  await assertFails(user.collection("school_requests").limit(1).get());
+  const pending = await assertSucceeds(query(user).limit(1).get());
+  require("node:assert/strict").equal(pending.size, 1);
+  const batchFor = (db, data) => db.batch().set(db.doc("schools/" + uid), schoolData(uid))
+        .update(db.doc(path), {registeredAt:timestamp(), ...data}).commit();
+  await assertFails(user.doc(path).update({status:"registered",registeredAt:timestamp()}));
+  await assertFails(batchFor(user, {status:"approved"}));
+  await assertFails(batchFor(user, {status:"registered",email:"other@example.org"}));
+  await assertSucceeds(batchFor(user, {status:"registered"}));
+  require("node:assert/strict").equal((await query(user).limit(1).get()).size, 0);
+});
