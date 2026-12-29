@@ -160,3 +160,18 @@ exports.schoolFleet = onCall(
     HttpsError,
   }),
 );
+
+exports.schoolTrips = onCall(
+  { region:"us-central1", enforceAppCheck:true, maxInstances:10 },
+  require("./school-trips").handler(database,{
+    auth:require("firebase-admin/auth").getAuth(), HttpsError
+  })
+);
+const {deliverTrip,deadlines}=require("./trip-delivery");
+exports.tripAlert = onDocumentCreated({
+  document:"trip_notifications/{notification}",database:DATABASE_ID,region:"europe-west1",
+  maxInstances:10,retry:true
+},event=>deliverTrip(database,getMessaging(),event.data.ref));
+exports.checkHandovers = require("firebase-functions/v2/scheduler").onSchedule({
+  schedule:"* * * * *",region:"europe-west1",maxInstances:1
+},async()=>deadlines(database));

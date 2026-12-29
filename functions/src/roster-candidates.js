@@ -17,7 +17,7 @@ function rosterCandidates(auth, schools) {
         !Array.isArray(school.members)) continue;
     for (const member of school.members) {
       if (member?.active !== true || !validId(member.id) ||
-          !["parent", "driver", "attendant"].includes(member.role) ||
+          !["parent", "driver", "attendant", "coordinator", "headteacher"].includes(member.role) ||
           normalizeKenyanPhone(member.phone) !== phone) continue;
       if (member.uid != null && member.uid !== auth.uid) continue;
       matches.push({
@@ -32,3 +32,4 @@ function rosterCandidates(auth, schools) {
 }
 
 module.exports = { rosterCandidates };
+

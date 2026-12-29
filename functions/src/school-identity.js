@@ -114,7 +114,7 @@ module.exports = function identity(db, { HttpsError, stamp, auth }) {
       if (state !== "approved") deny();
       const phone = normalizeKenyanPhone(data.phone);
       const role = data.role;
-      if (!phone || !["parent", "driver", "attendant"].includes(role) ||
+      if (!phone || !["parent", "driver", "attendant", "coordinator", "headteacher"].includes(role) ||
           !["assign", "revoke"].includes(action)) throw invalid("Check role and phone.");
       const key = require("./fleet-policy").rosterKey(uid, phone, role);
       const entry = roster.doc(key);

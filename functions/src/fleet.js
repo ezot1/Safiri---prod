@@ -1,4 +1,6 @@
 const { kinds, checks, clean, day, dateOK, rosterKey, preview, reminders, blockers } = require("./fleet-policy");
+const { manifest, applyEvent, SafetyError, canFinish } = require("./trip-policy");
+const { enqueue,activeAlerts } = require("./school-trips");
 const { randomUUID } = require("node:crypto");
 const { normalizeKenyanPhone } = require("./payment-utils");
 
@@ -145,22 +147,54 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       return {};
     }
     const trips = await read("trips");
-    if (action === "update" || action === "finish") {
+    if (["update","finish","verify","resolveSOS","replace"].includes(action)) {
       const trip = find(trips,input.id);
-      const finish = action === "finish";
-      const {aboard,delay} = input;
-      check(finish ? trip.aboard === 0 : Number.isInteger(aboard) && aboard >= 0 && aboard <= trip.capacity &&
-        Number.isInteger(delay) && delay >= 0 && delay <= 1440,
-        finish ? "Confirm zero on board before finishing." : "Check headcount and delay.");
-      tx.update(collection("trips").doc(trip.id),finish ?
-        {state:"finished",finishedAt:stamp()} : {aboard,delay,updatedAt:stamp()});
-      audit(trip.id,finish ? {} : {aboard,delay});
+      const ref = collection("trips").doc(trip.id);
+      if(action==="update"){
+        check(!("aboard" in input) && Number.isInteger(input.delay) && input.delay>=0 && input.delay<=1440,
+          "Enter a delay only. Attendance comes from the assigned attendant.");
+        tx.update(ref,{delay:input.delay,updatedAt:stamp()});
+      } else if(action==="finish"){
+        check(trip.ending && canFinish(trip), "Complete the attendant's end check and resolve every alert first.");
+        tx.update(ref,{state:"finished",finishedAt:stamp()});
+      } else if(action==="replace"){
+        check(trip.sos?.category==="breakdown" && !trip.sos.transferredAt && !trip.replacement && !trip.ending,
+          "Report a breakdown first. Resolve any end checks before transfer.");
+        const bus = find(await read("buses"),input.bus);
+        const incidents = await read("incidents");
+        check(bus.active && bus.capacity>=trip.students.length &&
+          !trips.some(t=>t.bus===bus.id || t.replacement?.bus===bus.id) &&
+          !incidents.some(i=>i.bus===bus.id) && bus.checked===today &&
+          checks.every(k=>bus.checks?.[k]===true) &&
+          ["insurance","inspection","maintenance"].every(k=>dateOK(bus[k]) && bus[k]>=today),
+          "Replacement bus must be available, compliant and have enough seats.");
+        const next={bus:bus.id,plate:bus.plate,capacity:bus.capacity};
+        if(trip.aboard===0){
+          Object.assign(trip,next);
+          trip.sos.transferredAt=now();
+        }else trip.replacement=next;
+        enqueue(tx,db,uid,trip,[{type:"replacement_dispatched",student:null,at:now(),
+          phones:[...new Set([trip.driverPhone,trip.attendantPhone,...trip.students.filter(x=>
+            ["expected","aboard"].includes(x.state)).map(x=>x.guardian)])]}]);
+        tx.update(ref,{replacement:trip.replacement||null,alerts:trip.alerts,sos:trip.sos,
+          bus:trip.bus,plate:trip.plate,capacity:trip.capacity});
+      } else {
+        try {
+          applyEvent(trip,input,{role:"owner",uid},now());
+          tx.update(ref,{students:trip.students,sos:trip.sos||null,alerts:activeAlerts(trip)});
+        } catch(e) {
+          if(e instanceof SafetyError)check(false,e.message);
+          throw e;
+        }
+      }
+      audit(trip.id,{student:input.student||null, replacement:input.bus||null,
+        resolution:action==="resolveSOS"?input.detail.trim():null});
       return {};
     }
     if (action === "remove") {
       check(["buses","drivers"].includes(kind), "Unsupported record.");
       const row = find(await read(kind),input.id);
-      check(!trips.some(t => t.bus === row.id || t.driver === row.id), "Record in use by an active trip.");
+      check(!trips.some(t => t.bus === row.id || t.replacement?.bus === row.id || t.driver === row.id), "Record in use by an active trip.");
       if (kind === "buses") check(!(await read("incidents")).some(i => i.bus === row.id), "Resolve open incidents first.");
       if (kind === "drivers" && row.phone) tx.delete(access("driver",row.phone));
       const ref = collection(kind).doc(row.id);
@@ -181,12 +215,31 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       }
       const reasons = blockers(data,{bus,driver,attendant},today);
       check(!reasons.length, reasons.join(". "));
+      check(!trips.some(t=>t.replacement?.bus===bus),"Bus reserved for a transfer.");
+      const coordinator=normalizeKenyanPhone(input.coordinator), headteacher=normalizeKenyanPhone(input.headteacher);
+      check(coordinator && headteacher && new Set([coordinator,headteacher,d.phone,a.phone]).size===4,
+        "Choose distinct crew, coordinator and headteacher contacts.");
+      let students;
+      try {
+        students=manifest(input,await read("students"),await read("parents"),trips,b);
+      } catch(e) {
+        if(e instanceof SafetyError)check(false,e.message);
+        throw e;
+      }
+      const guardians=[...new Set(students.map(s=>s.guardian))];
+      check(!guardians.includes(a.phone),"The assigned attendant cannot confirm their own handover.");
+      await Promise.all([["coordinator",coordinator],["headteacher",headteacher],
+        ["driver",d.phone],["attendant",a.phone],...guardians.map(phone=>["parent",phone])]
+        .map(async ([role,phone])=>{
+          const assignment=(await tx.get(access(role,phone))).data();
+          check(assignment?.active && assignment.uid, "Ask each assigned "+role+" to sign in by phone before dispatch.");
+        }));
       const ref = collection("trips").doc(randomUUID());
       if (input.remember === true) {
         tx.update(collection("buses").doc(bus), {defaultDriver:driver, defaultAttendant:attendant,
           updatedAt:stamp()});
       }
-      tx.create(ref,{bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
+      tx.create(ref,{students,coordinator,headteacher,alerts:[],bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
         attendantName:a.name,driverPhone:d.phone,attendantPhone:a.phone,state:"active",
         temporary:input.remember !== true && Boolean(b.defaultDriver) &&
           (b.defaultDriver !== driver || b.defaultAttendant !== attendant),

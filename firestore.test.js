@@ -1314,6 +1314,20 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     assert.equal((await legacy.get()).get("phone"),"254700000009");
     assert.equal((await legacy.get()).get("busPlate"),"KDB 100F");
     await assert.rejects(call(second,"linkDriver",{id:"legacy",phone:"0700000008"}),/failed-precondition/);
+    const {rosterKey}=require("./functions/src/fleet-policy");
+    const phones={driver:"254700000001",attendant:"254700000002",coordinator:"254700000004",
+      headteacher:"254700000005",parent:"254700000006"};
+    const bind=async(role,phone)=>db.doc("school_roster/"+rosterKey(first,phone,role))
+      .set({schoolId:first,phone,role,active:true,uid:role+"User"});
+    await call(first,"import",{kind:"parents",rows:[{name:"Test Parent",phone:phones.parent}]});
+    await call(first,"import",{kind:"students",rows:[{name:"Student A",admission:"AD1",guardian:phones.parent}]});
+    for(const [role,phone] of Object.entries(phones))await bind(role,phone);
+    let clock=Date.parse("2027-02-01T05:00:00Z");
+    const trips=require("./functions/src/school-trips").handler(db,{HttpsError:Error,now:()=>clock,
+      auth:{getUser:async uid=>({phoneNumber:phones[uid.replace("User","")],tokensValidAfterTime:"2025-01-01"})}});
+    const event=(role,action,more={})=>trips({auth:{uid:role+"User",token:{phone_number:phones[role],
+      firebase:{sign_in_provider:"phone"},auth_time:1800000000}},
+      data:{schoolId:first,role,action,eventId:require("node:crypto").randomUUID(),...more}});
     const snap = await call(first,"dashboard");
     const crew = {bus:snap.buses[0].id,driver:snap.drivers[0].id,attendant:snap.attendants[0].id};
     await assert.rejects(call(second,"dispatch",crew),/failed-precondition/);
@@ -1325,21 +1339,47 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await upload("licence","2027-01-31");
     await assert.rejects(call(first,"dispatch",crew),/failed-precondition/);
     await upload("licence","2027-06-01");
-    crew.remember = true;
+    const student=snap.students[0].id;
+    Object.assign(crew,{coordinator:phones.coordinator,headteacher:phones.headteacher,remember:true,
+      passengers:[{id:student,plan:"Return to school with the attendant"}]});
     const attempts = await Promise.allSettled([call(first,"dispatch",crew),call(first,"dispatch",crew)]);
     require("node:assert/strict").equal(attempts.filter(r=>r.status==="fulfilled").length,1);
     const active = (await call(first,"monitor")).trips[0];
     assert.equal((await call(first,"dashboard")).buses[0].defaultDriver,crew.driver);
     require("node:assert/strict").equal((await call(second,"monitor")).trips.length,0);
-    await call(first,"update",{id:active.id,aboard:8,delay:10});
+    await assert.rejects(call(first,"update",{id:active.id,aboard:0,delay:10}),/failed-precondition/);
+    const trip=active.id;
+    const board={trip,student,version:0,eventId:"board_once"};
+    await assert.rejects(event("driver","board",board),/failed-precondition/);
+    await event("attendant","board",board);
+    await event("attendant","board",board);
+    assert.equal((await event("driver","list")).trips[0].students.length,0);
+    assert.equal((await call(first,"monitor")).trips[0].aboard,1);
+    await event("attendant","waiting",{trip,student,version:1});
+    const {deadlines}=require("./functions/src/trip-delivery");
+    clock+=299999;
+    await deadlines(db,clock);
+    assert.equal((await event("headteacher","list")).trips[0].alerts.length,0);
+    await deadlines(db,++clock);
+    assert.equal((await event("headteacher","list")).trips[0].alerts[0].type,"follow_plan");
+    await event("attendant","endCheck",{trip});
+    await event("attendant","missing",{trip,student,version:3});
+    for(const role of ["coordinator","headteacher"])
+      assert.ok((await event(role,"list")).trips[0].alerts.some(a=>a.type==="missing_child"));
+    await assert.rejects(event("attendant","close",{trip,student,version:4}),/failed-precondition/);
     await assert.rejects(call(first,"finish",{id:active.id}),/failed-precondition/);
+    await event("parent","safe",{trip,student,version:4});
+    await assert.rejects(event("parent","close",{trip,student,version:5}),/failed-precondition/);
+    await event("attendant","close",{trip,student,version:5});
+    await call(first,"update",{id:active.id,delay:10});
     await call(first,"report",{bus:crew.bus,detail:"Mechanical problem"});
     const issue = (await call(first,"monitor")).incidents[0];
     await call(first,"acknowledge",{id:issue.id});
     await call(first,"resolve",{id:issue.id,resolution:"Checked and repaired"});
-    await call(first,"update",{id:active.id,aboard:0,delay:5});
+    await call(first,"update",{id:active.id,delay:5});
     await call(first,"finish",{id:active.id});
     await call(first,"import",{kind:"attendants",rows:[{name:"Replacement",phone:"0700000003"}]});
+    await bind("attendant","254700000003");
     const substitute = (await call(first,"dashboard")).attendants.find(a=>a.id!==crew.attendant);
     await call(first,"dispatch",{...crew,attendant:substitute.id,remember:false});
     const next = await call(first,"dashboard");
