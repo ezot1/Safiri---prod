@@ -59,7 +59,8 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator"
           plutil -lint Safiri.app/Info.plist
-          lipo -verify_arch arm64 x86_64 Safiri.app/Safiri
+          lipo Safiri.app/Safiri -info
+          lipo Safiri.app/Safiri -verify_arch arm64 x86_64
           ditto -c -k --keepParent Safiri.app "$RUNNER_TEMP/Safiri-Simulator.zip"
       - uses: actions/upload-artifact@v4
         with:
