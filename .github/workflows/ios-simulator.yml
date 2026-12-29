@@ -36,13 +36,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Prepare Xcode tools
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
+      - name: Check Xcode version
+        run: xcodebuild -version
+      - name: Fetch and verify XcodeGen
+        timeout-minutes: 3
         run: |
-          xcodebuild -version
-          if ! command -v xcodegen; then brew install xcodegen; fi
-          xcodegen generate
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 45 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo '090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d xcg
+          dirname "$(find "$RUNNER_TEMP/xcg" -type f -name xcodegen -print -quit)" >> "$GITHUB_PATH"
+      - name: Generate Safiri project
+        run: xcodegen generate
+      - name: Resolve Firebase packages
+        run: xcodebuild -resolvePackageDependencies -project Safiri.xcodeproj -scheme Safiri -derivedDataPath "$RUNNER_TEMP/Derived"
       - name: Build unsigned app for Simulator
         run: |
           xcodebuild -quiet -project Safiri.xcodeproj -scheme Safiri -configuration Debug \
