@@ -80,7 +80,7 @@ function live(t,role,phone,now){
     diversion:t.diversion?{status:t.diversion.status,reason:parent?"":t.diversion.reason}:null,
     suggestion:!parent&&fresh?nearest(fix,remaining(t)):[],
     messages:(t.chat||[]).filter(m=>!parent||m.guardian===phone)
-      .filter(m=>role!=="driver" || m.role!=="parent").map(({guardian,...m})=>m)
+      .filter(m=>role!=="driver" || m.student==="crew").map(({guardian,...m})=>m)
   };
 }
 function record(t,input,who,now){
@@ -144,6 +144,12 @@ function interact(t,input,{phone,role},now){
   }else if(input.action==="message"){
     const panel=live(t,role,phone,now);
     need(panel?.canMessage,"Messaging requires a stopped vehicle and a fresh speed reading for drivers.");
+    if(role==="driver"){
+      need(Object.hasOwn(phrases,input.phrase),"Drivers can send quick messages only.");
+      const [en,sw]=phrases[input.phrase];
+      t.chat=[...(t.chat||[]),{role,at:now,student:"crew",guardian:null,en,sw}].slice(-100);
+      return events;
+    }
     const s=t.students.find(r=>r.id===input.student&&active(r));
     need(s && (role!=="parent"||s.guardian===phone),"Choose an active rider.");
     need(role!=="driver" && (Object.hasOwn(phrases,input.phrase)||clean(input.text,240)),

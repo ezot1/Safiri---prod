@@ -44,6 +44,10 @@
             android:foregroundServiceType="location"
             android:stopWithTask="false" />
 
+        <service android:name=".location.SchoolLocationService"
+            android:exported="false" android:foregroundServiceType="location"
+            android:stopWithTask="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -22,7 +22,7 @@ class SafiriMessagingService : FirebaseMessagingService() {
         val data = message.data
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (data["recipientUid"] != uid) return
-        if (data["type"] !in listOf("bus_alert", "student_status")) return
+        if (data["type"] !in listOf("bus_alert", "student_status", "school_trip")) return
         val danger = data["severity"] == "DANGER"
         val id = data["alertId"] ?: data["eventId"] ?: message.messageId ?: return
         SafiriNotificationManager.sendNotification(
@@ -30,7 +30,7 @@ class SafiriMessagingService : FirebaseMessagingService() {
             if (danger) SafiriNotificationManager.CHANNEL_EMERGENCY else SafiriNotificationManager.CHANNEL_BOARDING,
             id.hashCode(),
             if (danger) "Safiri emergency" else "Safiri transit update",
-            "Open Safiri for details."
+            message.notification?.body ?: "Open Safiri for details."
         )
     }
 }
