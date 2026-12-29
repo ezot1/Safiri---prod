@@ -50,6 +50,8 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
     var busy by remember { mutableStateOf(false) }
     var serverTime by remember { mutableLongStateOf(0L) }
     var token by remember { mutableStateOf("") }
+    var wallTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (isActive) { delay(5000); wallTime=System.currentTimeMillis() } }
     var confirmation by remember { mutableStateOf<Pair<String,Payload>?>(null) }
     val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         notice = if (it) "Only a recent location is attached to SOS." else "SOS can still be sent without GPS."
@@ -64,7 +66,8 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
                 if (action in listOf("board","absent","release","waiting","transfer")) {
                     withContext(Dispatchers.IO) { TripQueue.enqueue(context,uid,request) }
                     pending = withContext(Dispatchers.IO) { TripQueue.list(context,uid,schoolId) }
-                    notice = "Recorded locally. Check pending entries for sync status."
+                    notice = if(action=="waiting") "Keep the child supervised. If offline call the guardian and school now."
+                        else "Recorded locally. Check pending entries for sync status."
                     launch(Dispatchers.IO) { TripQueue.sync(context); withContext(Dispatchers.Main) { revision++ } }
                 } else {
                     val gps = if (action=="sos") context.recentFix() else emptyMap()
@@ -179,22 +182,37 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
         }
         val replacement=t["replacement"].toString()
         if(replacement.isNotBlank()) Text("Confirm each transfer to $replacement")
-        t.rows("students").forEach { s -> key(s["id"],s["version"]) {
+        t.rows("students").forEach { remote -> key(remote["id"],remote["version"]) {
+            val queued=pending.filter { it.optString("trip")==t["id"] && it.optString("student")==remote["id"] }
+            val s=remote.entries.associate { it.key.toString() to it.value }.toMutableMap()
+            // Keep both boarding and drop-off usable when connectivity is lost mid-trip.
+            for (entry in queued) {
+                if(entry.has("error") || entry.optLong("version")!=s.num("version")) continue
+                when(entry.optString("action")) {
+                    "board" -> s["state"]="aboard"
+                    "absent" -> s["state"]="absent"
+                    "release" -> s["state"]="released"
+                    "waiting" -> s["waitUntil"]=entry.optLong("capturedAt")+300000
+                    "transfer" -> s["transferred"]=true
+                }
+                s["version"]=s.num("version")+1
+            }
             val status=s["state"].toString()
             val check=s["check"].toString()
             val nominee=s["substitute"].toString()
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     Text("${s["name"]} • $status",style=MaterialTheme.typography.titleMedium)
+                    if(queued.isNotEmpty())Text("Local record • awaiting sync or review")
                     if(check.isNotBlank())Text("Bus check • $check")
                     if(nominee.isNotBlank())Text("Substitute: $nominee • "+if(s["verified"]==true)"verified" else "awaiting school review")
                     if(s.num("waitUntil")>0L) {
-                        if(serverTime>=s.num("waitUntil"))Text("Follow emergency plan: ${s["plan"]}")
+                        if(maxOf(serverTime,wallTime)>=s.num("waitUntil"))Text("Follow emergency plan: ${s["plan"]}")
                         else Text("Keep the child supervised. Five-minute wait in progress. Plan: ${s["plan"]}")
                     }
                     when(role) {
                         "attendant" -> when {
-                            pending.any { it.optString("trip")==t["id"] && it.optString("student")==s["id"] } -> Text("Check pending entries before continuing.")
+                            queued.any { it.has("error") } -> Text("Check pending entries before continuing.")
                             check=="inspect" -> {
                                 Text("Physically check the bus now.")
                                 action("Checked bus • child located",t,"found",s)

@@ -547,6 +547,19 @@ private fun FleetMonitor(repo: SchoolWorkspaceRepository, uid: String) {
     fun rows(name: String) = (overview?.get(name) as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
     Text("Fleet status", fontWeight = FontWeight.Bold, color = TextPrimaryColor)
     if (error.isNotBlank()) Text(error, color = TextPrimaryColor)
+    for (trip in rows("trips")) {
+        val sos = trip["sos"] as? Map<*, *>
+        if (sos != null) Text("SOS • ${trip["plate"]} • ${sos["category"]}",
+            color = MaterialTheme.colorScheme.error)
+        val students = (trip["students"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+        students.forEach { student ->
+            val check = student["check"] as? String
+            if (check != null && check != "closed" || student["waitUntil"] != null) {
+                Text("${trip["plate"]} • ${student["name"]} • ${check ?: "Awaiting authorised collection"}",
+                    color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
     for (issue in rows("incidents")) {
         Text("${issue["plate"]} • ${issue["detail"]}", color = MaterialTheme.colorScheme.error)
         if (issue["state"] == "open") {

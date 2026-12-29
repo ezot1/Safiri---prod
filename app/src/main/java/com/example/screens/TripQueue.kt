@@ -51,7 +51,7 @@ internal object TripQueue {
     suspend fun enqueue(context: Context, uid: String, input: Payload) {
         lock.withLock {
             val rows = read(context)
-            val row = JSONObject(input).put("uid", uid)
+            val row = JSONObject(input).put("uid", uid).put("capturedAt",System.currentTimeMillis())
             check(rows.none { it.optString("uid")==uid && it.optString("trip")==row.getString("trip") &&
                 it.optString("student")==row.getString("student") && it.getInt("version")==row.getInt("version") })
             rows.add(row)
@@ -69,6 +69,11 @@ internal object TripQueue {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return@withLock true
         val rows = lock.withLock { read(context).filter { it.getString("uid")==uid && !it.has("error") } }
         for (row in rows) {
+            val rejectedParent = lock.withLock {
+                read(context).any { it.has("error") && it.getString("uid")==uid &&
+                    it.optString("trip")==row.getString("trip") && it.optString("student")==row.getString("student") }
+            }
+            if (rejectedParent) continue
             if (FirebaseAuth.getInstance().currentUser?.uid != uid) return@withLock true
             var error: String? = null
             try {
@@ -86,7 +91,8 @@ internal object TripQueue {
                 val current = read(context)
                 val entry = current.find { it.getString("eventId")==row.getString("eventId") }
                 if (entry != null) {
-                    if (error == null) current.remove(entry) else entry.put("error", error)
+                    if (error == null) current.remove(entry) else current.filter { it.getString("uid")==uid && it.optString("trip")==row.getString("trip") &&
+                        it.optString("student")==row.getString("student") }.forEach { it.put("error",error) }
                     write(context,current)
                 }
             }

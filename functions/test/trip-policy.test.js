@@ -71,3 +71,44 @@ test("reject duplicate and over-capacity manifests, stale updates and unrecorded
   act(t,"attendant","release",{to:"guardian"});
   assert.equal(canFinish(t),true);
 });
+test("a guardian no longer sees SOS location after their child exits",()=>{
+  const t=trip();
+  act(t,"driver","sos",{category:"medical",lat:-1.1,lng:36.1});
+  assert.equal(view(t,"parent","a",1000).sos.location.lng,36.1);
+  act(t,"attendant","release",{to:"guardian"});
+  assert.equal(view(t,"parent","a",2000).sos,null);
+  assert.ok(view(t,"parent","b",2000).sos);
+});
+test("SMS and push target the exact active recipients without child details and skip completed notifications",async()=>{
+  const {deliverTrip}=require("../src/trip-delivery");
+  const {rosterKey}=require("../src/fleet-policy");
+  const t=trip();
+  t.students[0].name="Private Child";
+  t.alerts=[{id:"notice"}];t.state="active";
+  const row={id:"notice",type:"inspect_bus",schoolId:"school",tripId:"trip",at:10,phones:["driver","a"]};
+  const rows={"schools/school":{name:"Private School",administrator:"Manager"},
+    "school_verifications/school":{name:"Private School",administrator:"Manager",status:"approved"},
+    "schools/school/trips/trip":t};
+  for(const [phone,role] of [["a","parent"],["driver","driver"]]){
+    rows["school_roster/"+rosterKey("school",phone,role)]={uid:phone,active:true,device:phone};
+  }
+  const doc=key=>({get:async()=>({data:()=>rows[key]}),collection:name=>({doc:id=>doc(key+"/"+name+"/"+id)})});
+  const ref={get:async()=>({data:()=>row}),update:async patch=>Object.assign(row,patch)};
+  const sms=[],push=[];
+  const send=()=>deliverTrip({doc},{send:async m=>{push.push(m);}},ref,20,async m=>{
+    sms.push(m);return {sms:{delivered:true}};
+  });
+  await send();await send();
+  assert.deepEqual(sms.map(m=>m.phone).sort(),["a","driver"]);
+  assert.deepEqual(push.map(m=>m.token).sort(),["a","driver"]);
+  assert.ok(!JSON.stringify([sms,push]).includes("Private"));
+  assert.equal(row.failed,0);
+});
+test("a queued no-collector event preserves its original wait without allowing automatic exit",()=>{
+  const t=trip();
+  const [message]=applyEvent(t,{action:"waiting",student:"a",version:0,capturedAt:1000},
+    {uid:"test",role:"attendant",phone:"attendant"},310000);
+  assert.equal(message.due,301000);
+  assert.equal(t.aboard,2);
+  assert.equal(canFinish(t),false);
+});

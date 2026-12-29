@@ -82,12 +82,16 @@ function applyEvent(t, input, actor, now) {
     case "waiting":
       need(attendant); requireChild(); onBoard();
       check(!s.waitUntil,"Waiting period already started.");
-      s.waitUntil=now+300000;
+      // Delayed uploads may shorten the prompt timer but never release a child.
+      const started=Number.isSafeInteger(input.capturedAt) && input.capturedAt>now-86400000 ?
+        Math.min(now,input.capturedAt):now;
+      s.waitUntil=started+300000;
       notify("no_collector",[s.guardian,t.coordinator],s.id);
+      messages[messages.length-1].due=s.waitUntil;
       childChanged=true;
       break;
     case "endCheck":
-      need(attendant || role==="owner");
+      need(attendant);
       check(!t.ending && !t.replacement && !t.sos,"End check already started or transfer incomplete.");
       check(t.students.every(row=>row.state!=="expected"),"Record boarding or absence for every child.");
       t.ending=true;

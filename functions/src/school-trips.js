@@ -12,11 +12,15 @@ function allowed(t, role, phone) {
 
 function view(t, role, phone, now) {
   const students=t.students.filter(s=>role!=="driver" && (role!=="parent" || s.guardian===phone));
-  const alerts=(t.alerts||[]).filter(a=>a.phones.includes(phone) || role==="owner").map(a=>({
-    id:a.id,type:a.type,student:a.student,at:a.at,acknowledged:a.ack.includes(phone),
-    call:now-a.at>=60000 && a.phones.some(p=>!a.ack.includes(p)),
-    pending:staff.includes(role)||role==="attendant" ? a.phones.filter(p=>!a.ack.includes(p)) : []
-  }));
+  const inTransit=role!=="parent" || students.some(s=>["expected","aboard"].includes(s.state));
+  const alerts=(t.alerts||[]).filter(a=>a.phones.includes(phone)||role==="owner").map(a=>{
+    const source=a.type==="call_required"?t.alerts.find(item=>item.id===a.source):a;
+    const unanswered=source?.phones.filter(p=>!source.ack.includes(p))||[];
+    const call=source && !["resolved","replacement_confirmed"].includes(source.type) &&
+      now-source.at>=60000 && unanswered.length>0;
+    return {id:a.id,type:a.type,student:a.student,at:a.at,acknowledged:a.ack.includes(phone),call:!!call,
+      pending:staff.includes(role)||role==="attendant"?unanswered:[]};
+  });
   const visible = students.map(s=>({
     id:s.id,name:s.name,state:s.state,version:s.version,guardianName:s.guardianName,
     check:s.check||"",waitUntil:s.waitUntil||0,plan:s.plan,transferred:!!s.transferred,
@@ -24,7 +28,7 @@ function view(t, role, phone, now) {
   }));
   return {id:t.id,plate:t.plate,ending:!!t.ending,students:visible,alerts,
     coordinator:t.coordinator,replacement:t.replacement?.plate||"",
-    sos:t.sos?{category:t.sos.category,location:t.sos.location,at:t.sos.at}:null};
+    sos:t.sos && inTransit?{category:t.sos.category,location:t.sos.location,at:t.sos.at}:null};
 }
 
 function enqueue(tx,db,schoolId,trip,messages){
@@ -41,7 +45,7 @@ function enqueue(tx,db,schoolId,trip,messages){
     }
     if(m.type==="no_collector"){
       tx.create(db.collection("handover_deadlines").doc(id),{
-        schoolId,tripId:trip.id,student:m.student,due:m.at+300000
+        schoolId,tripId:trip.id,student:m.student,due:m.due
       });
     }
   }
@@ -119,7 +123,8 @@ function handler(db,{auth,HttpsError,now=Date.now}){
       }
       t.alerts=activeAlerts(t);
       tx.set(ref,t);
-      tx.create(event,{uid,role,action,at,student:input.student||null,
+      tx.create(event,{uid,role,action,at,
+        capturedAt:Number.isSafeInteger(input.capturedAt)?input.capturedAt:null,student:input.student||null,
         version:input.version??null,category:action==="sos"?input.category:null,alert:action==="ack"?input.alert:null,
         location:action==="sos"?t.sos.location:null, plate:t.plate,
         collectedBy:action==="release"?t.students.find(s=>s.id===input.student).collectedBy:null,
