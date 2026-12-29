@@ -5,7 +5,7 @@ const browser=await chromium.launch({channel:'chrome'});
 try{
 const p=await browser.newPage({viewport:{width:1376,height:875}});
 p.on('pageerror',err=>console.log(err));
-const data={name:'Utawala Academy',today:'2027-01-05',buses:[{id:'b',plate:'KDB 120F',checked:'2026-01-01',capacity:30}],drivers:[{id:'d',name:'Test Driver',active:true,email:'test@example.org'}],attendants:[{id:'a',name:'Test Attendant'}],students:[],parents:[],trips:[{id:'trip',plate:'KDB 120F',driverName:'Test Driver',attendantName:'Test Attendant',delay:5,aboard:14,capacity:30}],incidents:[{id:'i',plate:'KDB 120F',detail:'Door needs inspection',state:'open',reported:'2027-01-05T06:00:00Z'}],reminders:[{name:'KDB 120F',label:'insurance',due:'2027-01-08'}],stops:[{name:'Gate A',lat:-1.2,lng:36.6},{name:'Gate B',lat:-1.28,lng:36.65}]};
+const data={name:'Utawala Academy',today:'2027-01-05',buses:[{id:'b',plate:'KDB 120F',checked:'2026-01-01',capacity:30}],drivers:[{id:'d',name:'Test Driver',active:true,email:'test@example.org'}],attendants:[{id:'a',name:'Test Attendant'}],students:[{id:'x',name:'Sample student',admission:'X1'}],parents:[],trips:[{id:'trip',plate:'KDB 120F',driverName:'Test Driver',attendantName:'Test Attendant',delay:5,aboard:14,capacity:30}],incidents:[{id:'i',plate:'KDB 120F',detail:'Door needs inspection',state:'open',reported:'2027-01-05T06:00:00Z'}],reminders:[{name:'KDB 120F',label:'insurance',due:'2027-01-08'}],stops:[{name:'Gate A',lat:-1.2,lng:36.6},{name:'Gate B',lat:-1.28,lng:36.65}]};
 const shell=fs.readFileSync('index.html','utf8').replace(/<link rel="stylesheet".*?>/,'').replace(/<script .*?<\/script>/,'').replace('id="shell" hidden','id="shell"').replace('id="auth"','id="auth" hidden');
 await p.setContent(shell);
 await p.addStyleTag({path:'styles.css'});
@@ -22,6 +22,11 @@ for(const tab of ['Registry','Readiness','Incidents','Dispatch','Overview']){
 await click(tab);
 assert.equal(await p.locator('h1#title').textContent(),tab);
 assert.equal(await p.evaluate(()=>document.body.scrollWidth<=innerWidth),true,tab+width);
+if(tab==='Dispatch'){
+await p.getByLabel('Sample student · X1').check();
+await p.getByPlaceholder('Where and with whom will this child stay?').fill('Stay with attendant at school');
+assert.equal(await p.locator('input[name=aboard]').count(),0);
+}
 if(tab==='Registry'){
 await click('Drivers (1)');
 await p.getByText("Link existing drivers").waitFor();

@@ -18,7 +18,15 @@ async function deadlines(db, now=Date.now()){
     const ref=db.doc("schools/"+row.schoolId+"/trips/"+row.tripId);
     const t=(await tx.get(ref)).data();
     const s=t?.students?.find(x=>x.id===row.student);
-    if(t?.state==="active" && s?.state==="aboard" && s.waitUntil===row.due){
+    if(row.alertId && t?.state==="active"){
+      const alert=t.alerts?.find(a=>a.id===row.alertId);
+      if(alert && alert.phones.some(p=>!alert.ack.includes(p))){
+        t.id=ref.id;
+        enqueue(tx,db,row.schoolId,t,[{type:"call_required",source:alert.id,student:alert.student,at:now,
+          phones:[t.attendantPhone,t.coordinator]}]);
+        tx.update(ref,{alerts:t.alerts});
+      }
+    } else if(!row.alertId && t?.state==="active" && s?.state==="aboard" && s.waitUntil===row.due){
       t.id=ref.id;
       enqueue(tx,db,row.schoolId,t,[{type:"follow_plan",student:s.id,at:now,
         phones:[...new Set([s.guardian,t.attendantPhone,t.coordinator,t.headteacher])]}]);

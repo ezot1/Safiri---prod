@@ -34,6 +34,11 @@ function enqueue(tx,db,schoolId,trip,messages){
     trip.alerts ||= [];
     trip.alerts.push(record);
     tx.create(db.collection("trip_notifications").doc(id),{...record,schoolId,tripId:trip.id});
+    if(["no_collector","missing_child","inspect_bus","sos"].includes(m.type)){
+      tx.create(db.collection("handover_deadlines").doc(),{
+        schoolId,tripId:trip.id,student:m.student,alertId:id,due:m.at+60000
+      });
+    }
     if(m.type==="no_collector"){
       tx.create(db.collection("handover_deadlines").doc(id),{
         schoolId,tripId:trip.id,student:m.student,due:m.at+300000
@@ -45,6 +50,10 @@ function enqueue(tx,db,schoolId,trip,messages){
 function activeAlerts(t) {
   return (t.alerts||[]).filter(a=>{
     const s=t.students.find(x=>x.id===a.student);
+    if (a.type==="call_required") return t.alerts.some(source=>source.id===a.source &&
+      source.phones.some(phone=>!source.ack.includes(phone)) &&
+      (source.type==="sos"?!!t.sos:source.type==="no_collector"?!!s?.waitUntil:
+        s?.check && s.check!=="closed"));
     if (a.type==="sos") return !!t.sos;
     if (["no_collector","follow_plan"].includes(a.type)) return !!s?.waitUntil;
     if (["inspect_bus","missing_child"].includes(a.type)) return s?.check && s.check!=="closed";
@@ -108,9 +117,12 @@ function handler(db,{auth,HttpsError,now=Date.now}){
           throw e;
         }
       }
+      t.alerts=activeAlerts(t);
       tx.set(ref,t);
       tx.create(event,{uid,role,action,at,student:input.student||null,
-        version:input.version??null,category:input.category||null,alert:input.alert||null,
+        version:input.version??null,category:action==="sos"?input.category:null,alert:action==="ack"?input.alert:null,
+        location:action==="sos"?t.sos.location:null, plate:t.plate,
+        collectedBy:action==="release"?t.students.find(s=>s.id===input.student).collectedBy:null,
         detail:action==="resolveSOS"?input.detail.trim():null});
       return {saved:true};
     });

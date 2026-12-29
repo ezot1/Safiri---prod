@@ -57,3 +57,5 @@ td button{min-height:34px;font-size:13px;padding:5px 10px}
 details{margin-top:16px}summary{cursor:pointer;font-weight:650;color:var(--teal)}
 @media(max-width:950px){.stats{grid-template-columns:repeat(2,1fr)}.split{grid-template-columns:100%}}
 @media(max-width:720px){aside{position:static;width:100%;padding:16px;gap:13px}nav{display:flex;overflow:auto}nav button{white-space:nowrap}aside small{display:none}footer{display:flex;justify-content:space-between;align-items:center;padding-top:10px}main{margin:0;padding:20px 14px}article{padding:16px}.stats{gap:9px}.stats small{letter-spacing:0}.stats b{font-size:26px}}
+
+form .wide{flex-basis:100%}.rider{padding:10px 0;border-top:1px solid var(--border)}.rider label+label{margin-top:9px}.alert a{color:#8a2133;font-weight:700}

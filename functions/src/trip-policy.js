@@ -88,7 +88,7 @@ function applyEvent(t, input, actor, now) {
       break;
     case "endCheck":
       need(attendant || role==="owner");
-      check(!t.ending && !t.replacement,"End check already started or transfer incomplete.");
+      check(!t.ending && !t.replacement && !t.sos,"End check already started or transfer incomplete.");
       check(t.students.every(row=>row.state!=="expected"),"Record boarding or absence for every child.");
       t.ending=true;
       for (const row of t.students.filter(r=>r.state==="aboard")) {
@@ -129,7 +129,7 @@ function applyEvent(t, input, actor, now) {
       break;
     case "sos": {
       need(attendant || (role==="driver" && phone===t.driverPhone));
-      check(!t.sos && emergency.includes(input.category),"Select a category or review the open SOS.");
+      check(!t.sos && emergency.includes(input.category) && !(t.ending && input.category==="breakdown"),"Select a category or review the open SOS.");
       const {lat,lng}=input;
       const located=Number.isFinite(lat)&&Math.abs(lat)<=90 && Number.isFinite(lng)&&Math.abs(lng)<=180;
       t.sos={category:input.category,at:now,by:uid,location:located?{lat,lng}:null};

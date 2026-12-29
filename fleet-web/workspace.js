@@ -33,9 +33,9 @@ function stopsMap(stops){
 function overview(d){
   const metrics=[["Active trips",d.trips.length],["On board",d.trips.reduce((a,t)=>a+t.aboard,0)],
     ["Delayed",d.trips.filter(t=>t.delay>0).length],["Open incidents",d.incidents.length]];
-  return alerts(d)+'<div class="stats">'+metrics.map(([k,v])=>`<article><small>${k}</small><b>${v}</b></article>`).join("")+"</div>"+
+  return safetyCards(d)+alerts(d)+'<div class="stats">'+metrics.map(([k,v])=>`<article><small>${k}</small><b>${v}</b></article>`).join("")+"</div>"+
     card("Active trips",table(["Bus","Driver","Attendant","On board","Delay (min)"],d.trips.map(t=>[t.plate,t.driverName,t.attendantName,t.aboard,t.delay]))+
-      '<p>Headcounts and delays are entered by staff.</p>')+
+      '<p>Counts reflect synced attendance. Delays are entered by staff.</p>')+
     '<div class="split">'+card("Stop map",stopsMap(d.stops))+card("Due within 30 days",reminders(d))+'</div>';
 }
 function reminders(d){
@@ -56,14 +56,42 @@ function readiness(d){
       form("check",bus+["brakes","tyres","lights","seatbelts","exits"].map(k=>`<label><input type="checkbox" name="${k}">${title(k)}</label>`).join(""),"Record result")+
       table(["Bus","Last check","Result"],d.buses.map(b=>[b.plate,b.checked||"None",b.checked!==d.today?"Due today":Object.values(b.checks||{}).every(Boolean)?"Passed":"Failed"])));
 }
+function safetyCards(d){
+  return d.trips.map(t=>{
+    const notices=(t.students||[]).filter(s=>s.waitUntil || (s.check && s.check!=="closed"));
+    const outstanding=[...new Set((t.alerts||[]).filter(a=>Date.now()-a.at>=60000 &&
+      !["resolved","replacement_confirmed"].includes(a.type)).flatMap(a=>a.phones.filter(p=>!a.ack.includes(p))))];
+    if(!t.sos && !notices.length && !outstanding.length)return "";
+    const gps=t.sos?.location;
+    const breakdown=t.sos?.category==="breakdown" && !t.sos.transferredAt;
+    return card(t.plate+" · "+(t.sos?"SOS · "+t.sos.category:"Safety follow-up"),
+      (gps?"<p>Reported GPS: "+esc(gps.lat)+", "+esc(gps.lng)+"</p>":"")+
+      notices.map(s=>"<p>"+esc(s.name)+" · "+esc(s.check || (s.waitUntil<=Date.now()?"Follow emergency plan":"Awaiting collection"))+
+        (s.waitUntil?" · "+esc(s.plan):"")+"</p>").join("")+
+      outstanding.map(p=>'<p><a href="tel:+'+esc(p)+'">Call +'+esc(p)+'</a> · response overdue</p>').join("")+
+      (breakdown?(t.replacement?"<p>Transfers to "+esc(t.replacement.plate)+" pending. Confirm each child on Android.</p>":
+        form("replace",select("bus","Replacement bus",d.buses.filter(b=>b.id!==t.bus),"plate"),"Send replacement",t.id)):
+        t.sos?form("resolveSOS",field("detail","Response and resolution"),"Resolve SOS",t.id):""),"alert");
+  }).join("");
+}
 function dispatch(d){
-  return card("Start a trip","<p>Both crew members must have active school roles. Check documents and complete today’s safety checklist before dispatch.</p>"+
-    form("dispatch",select("bus","Bus",d.buses,"plate")+select("driver","Driver",d.drivers)+select("attendant","Attendant",d.attendants)+
-    '<label class="wide"><input type="checkbox" name="remember">Save this crew as the default for this bus. Leave unchecked for a single trip.</label>',"Start trip"))+
+  const registered=d.students.filter(s=>!d.trips.some(t=>t.students?.some(r=>r.id===s.id)));
+  const roster=registered.map(s=>`<div class="wide rider"><label><input type="checkbox" name="rider" value="${esc(s.id)}">${esc(s.name)} · ${esc(s.admission)}</label>
+    <label hidden>Agreed fallback plan<input disabled maxlength="300" required placeholder="Where and with whom will this child stay?"></label></div>`).join("");
+  return safetyCards(d)+card("Start a trip","<p>Assign phone roles in My school on Android. Crew, guardians, coordinator and headteacher must sign in by phone before dispatch.</p>"+
+    (registered.length?form("dispatch",select("bus","Bus",d.buses,"plate")+select("driver","Driver",d.drivers)+select("attendant","Attendant",d.attendants)+
+    field("coordinator","Coordinator phone","tel")+field("headteacher","Headteacher phone","tel")+
+    '<label class="wide"><input type="checkbox" name="remember">Save the crew as default for this bus</label>'+
+    '<div class="wide"><strong>Select riders and confirm their fallback plans</strong></div>'+roster,"Start trip"):
+    "<p>Register available students and guardians first.</p>"))+
     d.trips.map(t=>card(t.plate+" · "+t.driverName+" / "+t.attendantName+(t.temporary?" · Replacement crew":""),
-      form("update",field("aboard","On board","number",`min="0" max="${Number(t.capacity)}" value="${Number(t.aboard)}"`)+
-      field("delay","Minutes late","number",`min="0" max="1440" value="${Number(t.delay)}"`),"Update",t.id)+
-      '<div class="item">'+(t.aboard===0?button("Confirm empty and end trip","finish",t.id):"<p>Confirm zero on board before closing.</p>")+"</div>")).join("");
+      table(["Student","Attendance","Substitute","Safety check"],(t.students||[]).map(s=>[
+        s.name,s.state,s.substitute?s.substitute.name+(s.substitute.verified?" (verified)":" (pending)"):"",s.check||""]))+
+      (t.students||[]).filter(s=>s.substitute && !s.substitute.verified && ["expected","aboard"].includes(s.state) && !s.check)
+        .map(s=>button("Verify "+s.substitute.name+" for "+s.name,"verify",[t.id,s.id,s.version].join("|"))).join("")+
+      form("update",field("delay","Minutes late","number",`min="0" max="1440" value="${Number(t.delay)}"`),"Update",t.id)+
+      '<div class="item">'+(t.ending && t.aboard===0 && !t.sos && !t.replacement?button("Confirm empty and end trip","finish",t.id):
+        "<p>Awaiting the attendant’s end check, individual outcomes and any open safety alerts.</p>")+"</div>")).join("");
 }
 function registry(d,kind,columns){
   const list=columns[kind], heading=title(kind);
@@ -96,7 +124,7 @@ export function mount(api,{columns,template,parseFile}){
     el("day").textContent=data.today+" · Nairobi";
     view.innerHTML=page==="Overview"?overview(data):page==="Readiness"?readiness(data):
       page==="Registry"?registry(data,kind,columns):page==="Dispatch"?dispatch(data):
-      alerts(data)+card("Report a fleet incident",'<p>Open incidents block new trips on this bus. Contact the school directly for emergencies.</p>'+
+      safetyCards(data)+alerts(data)+card("Report a fleet incident",'<p>Open incidents block new trips on this bus. Contact the school directly for emergencies.</p>'+
       form("report",select("bus","Bus",data.buses,"plate")+field("detail","What happened?","text",'maxlength="300"'),"Report incident"));
   }
   async function run(fn){
@@ -146,6 +174,11 @@ export function mount(api,{columns,template,parseFile}){
   };
   view.onchange=e=>{
     const f=e.target.form;
+    if(e.target.name==="rider"){
+      const label=e.target.closest(".rider").lastElementChild;
+      label.hidden=!e.target.checked;
+      label.querySelector("input").disabled=!e.target.checked;
+    }
     if(f?.dataset.op==="dispatch" && e.target.name==="bus"){
       const bus=data.buses.find(b=>b.id===e.target.value);
       f.elements.driver.value=bus?.defaultDriver||"";
@@ -170,7 +203,14 @@ export function mount(api,{columns,template,parseFile}){
         el("preview").replaceChildren();
         return preview(action==="manual"?[input]:await parseFile(input.file,kind));
       }
-      if(action==="dispatch")input.remember=f.elements.remember.checked;
+      if(action==="dispatch"){
+        input.remember=f.elements.remember.checked;
+        input.passengers=[...f.querySelectorAll("input[name=rider]:checked")].map(c=>({
+          id:c.value,plan:c.closest(".rider").querySelector("input[required]").value
+        }));
+        delete input.rider;
+        if(!input.passengers.length)throw Error("Select at least one rider.");
+      }
       if(action==="document"){
         if(input.file.size>524288||input.file.type!=="image/jpeg")throw Error("Use a JPEG up to 512 KB.");
         input.file=await new Promise((resolve,reject)=>{
@@ -182,9 +222,9 @@ export function mount(api,{columns,template,parseFile}){
         [input.id,input.label]=f.dataset.id.split("|");
       }else if(action==="check"){
         input.checks=Object.fromEntries([...f.querySelectorAll("input")].map(c=>[c.name,c.checked]));
-      }else if(action==="resolve"||action==="update"){
+      }else if(["resolve","update","replace","resolveSOS"].includes(action)){
         input.id=f.dataset.id;
-        if(action==="update"){input.aboard=Number(input.aboard);input.delay=Number(input.delay);}
+        if(action==="update"){input.delay=Number(input.delay);}
       }
       return commit({action,...input});
     });
@@ -194,6 +234,12 @@ export function mount(api,{columns,template,parseFile}){
     if(!target)return;
     const {action,id}=target.dataset;
     run(async()=>{
+      if(action==="verify"){
+        const [trip,student,v]=id.split("|");
+        if(confirm("Have you independently verified the substitute and guardian authorisation?"))
+          await commit({action,id:trip,student,version:Number(v)});
+        return;
+      }
       if(action==="kind"){kind=id;draw();return;}
       if(action==="csv"||action==="xlsx"){
         const a=document.createElement("a");

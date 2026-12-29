@@ -1360,6 +1360,7 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     clock+=299999;
     await deadlines(db,clock);
     assert.equal((await event("headteacher","list")).trips[0].alerts.length,0);
+    assert.ok((await event("coordinator","list")).trips[0].alerts.some(a=>a.type==="call_required"));
     await deadlines(db,++clock);
     assert.equal((await event("headteacher","list")).trips[0].alerts[0].type,"follow_plan");
     await event("attendant","endCheck",{trip});
