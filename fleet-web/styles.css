@@ -59,3 +59,13 @@ details{margin-top:16px}summary{cursor:pointer;font-weight:650;color:var(--teal)
 @media(max-width:720px){aside{position:static;width:100%;padding:16px;gap:13px}nav{display:flex;overflow:auto}nav button{white-space:nowrap}aside small{display:none}footer{display:flex;justify-content:space-between;align-items:center;padding-top:10px}main{margin:0;padding:20px 14px}article{padding:16px}.stats{gap:9px}.stats small{letter-spacing:0}.stats b{font-size:26px}}
 
 form .wide{flex-basis:100%}.rider{padding:10px 0;border-top:1px solid var(--border)}.rider label+label{margin-top:9px}.alert a{color:#8a2133;font-weight:700}
+@media(prefers-color-scheme:dark){
+  :root{color-scheme:dark;color:#ebf4fa;background:#091620;--border:#395269}
+  article{background:#14283a}
+  p,small{color:#bfceda}
+  th,input,select,button.outline{color:#eef6ff;background:#1c3449}
+  th,td{border-color:var(--border)}
+  article.alert{background:#3b1f26}
+  article.alert,.alert a,.bad,#authError,#status{color:#ffb5b9}
+  summary,#status.good,a{color:#74e2ce}
+}

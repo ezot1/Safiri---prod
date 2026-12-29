@@ -89,3 +89,23 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node smoke.cjs
+
+  ios:
+    name: Compile unsigned iOS simulator
+    runs-on: macos-15
+    timeout-minutes: 22
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+      - run: xcodegen generate
+      - name: Compile SwiftUI and Firebase client
+        run: xcodebuild -quiet -project Safiri.xcodeproj -scheme Safiri -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

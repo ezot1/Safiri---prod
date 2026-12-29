@@ -152,7 +152,7 @@ function applyEvent(t, input, actor, now) {
       s.transferred=true;
       childChanged=true;
       if(t.students.every(row=>row.state!=="aboard" || row.transferred)){
-        Object.assign(t,t.replacement);
+        Object.assign(t,t.replacement,{fixes:{},pace:null,anchor:null,offRoute:false,lastDeviation:null});
         delete t.replacement;
         t.sos.transferredAt=now;
         for(const row of t.students) delete row.transferred;

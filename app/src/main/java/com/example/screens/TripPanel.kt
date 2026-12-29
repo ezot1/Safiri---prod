@@ -135,6 +135,7 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
     Text("$school • $role",style=MaterialTheme.typography.titleLarge)
     if(offline) Text("Offline or service unavailable. Last known records shown. For emergencies use the phone or SMS now.",color=MaterialTheme.colorScheme.error)
     if(notice.isNotBlank()) Text(notice)
+    if(role=="parent") AbsencePlan(schoolId,revision,busy,::send)
     if(role=="attendant") {
         Text("${pending.size} pending attendance entries")
         pending.forEach { row ->
@@ -152,6 +153,7 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
     trips.forEach { t -> key(t["id"]) {
         HorizontalDivider()
         Text("Bus ${t["plate"]} • ${t.rows("students").size} visible students",style=MaterialTheme.typography.titleMedium)
+        LiveJourney(schoolId,role,t,wallTime,offline,busy,::send)
         val phone=t["coordinator"].toString()
         TextButton(onClick={call(phone)}){Text("Call coordinator")}
         TextButton(onClick={call(phone,true)}){Text("Emergency SMS • open messages")}
@@ -160,7 +162,7 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
             Text("SOS • ${sos["category"]}",color=MaterialTheme.colorScheme.error)
             (sos["location"] as? Row)?.let { Text("Last reported GPS: ${it["lat"]}, ${it["lng"]}") }
         }
-        t.rows("alerts").forEach { a ->
+        t.rows("alerts").filter { it["travel"]!=true }.forEach { a ->
             val who=t.rows("students").find { it["id"]==a["student"] }?.get("name")
             Text(a["type"].toString().replace('_',' ')+(who?.let{" • $it"}?:""),color=MaterialTheme.colorScheme.error)
             if(a["acknowledged"]!=true) action("Acknowledge",t,"ack",more=mapOf("alert" to a["id"].toString()))

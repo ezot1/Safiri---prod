@@ -1340,8 +1340,9 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await assert.rejects(call(first,"dispatch",crew),/failed-precondition/);
     await upload("licence","2027-06-01");
     const student=snap.students[0].id;
-    Object.assign(crew,{coordinator:phones.coordinator,headteacher:phones.headteacher,remember:true,
-      passengers:[{id:student,plan:"Return to school with the attendant"}]});
+    await db.doc("schools/"+first+"/stops/gate").set({name:"School gate",order:1,lat:-1.30,lng:36.9,busPlate:""});
+    Object.assign(crew,{period:"morning",coordinator:phones.coordinator,headteacher:phones.headteacher,remember:true,
+      passengers:[{id:student,stop:"gate",plan:"Return to school with the attendant"}]});
     const attempts = await Promise.allSettled([call(first,"dispatch",crew),call(first,"dispatch",crew)]);
     require("node:assert/strict").equal(attempts.filter(r=>r.status==="fulfilled").length,1);
     const active = (await call(first,"monitor")).trips[0];
@@ -1349,6 +1350,17 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     require("node:assert/strict").equal((await call(second,"monitor")).trips.length,0);
     await assert.rejects(call(first,"update",{id:active.id,aboard:0,delay:10}),/failed-precondition/);
     const trip=active.id;
+    const sample={trip,bus:crew.bus,lat:-1.31,lng:36.9,speed:5,accuracy:10,at:clock};
+    await assert.rejects(event("parent","position",sample),/permission-denied/);
+    await event("driver","position",sample);
+    const live=async()=> (await event("parent","list")).trips[0].tracking;
+    assert.equal((await live()).fix.source,"driver");
+    assert.ok((await live()).stops[0].minutes>0);
+    clock+=46000;
+    assert.equal((await live()).stops[0].minutes,null);
+    await event("attendant","position",{...sample,at:clock,lat:-1.30});
+    assert.equal((await live()).fix.source,"attendant");
+    assert.equal((await live()).stops[0].minutes,0);
     const board={trip,student,version:0,eventId:"board_once"};
     await assert.rejects(event("driver","board",board),/failed-precondition/);
     await event("attendant","board",board);
@@ -1372,6 +1384,7 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await event("parent","safe",{trip,student,version:4});
     await assert.rejects(event("parent","close",{trip,student,version:5}),/failed-precondition/);
     await event("attendant","close",{trip,student,version:5});
+    assert.equal(await live(),null);
     await call(first,"update",{id:active.id,delay:10});
     await call(first,"report",{bus:crew.bus,detail:"Mechanical problem"});
     const issue = (await call(first,"monitor")).incidents[0];
@@ -1386,5 +1399,10 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     const next = await call(first,"dashboard");
     assert.equal(next.trips[0].temporary,true);
     assert.equal(next.buses[0].defaultAttendant,crew.attendant);
+    await event("parent","absence",{student,period:"morning",from:"2027-02-01",until:"2027-02-07",weekly:true});
+    assert.equal((await live()),null);
+    const request=(await call(first,"dashboard")).absences[0];
+    await call(first,"ackAbsence",{id:request.id});
+    assert.equal((await event("parent","schedule")).absences[0].acknowledged,true);
   } finally { await deleteApp(app); }
 });

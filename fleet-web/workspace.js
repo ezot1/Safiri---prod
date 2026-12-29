@@ -26,14 +26,43 @@ function stopsMap(stops){
   const x=points.map(p=>p.lng), y=points.map(p=>p.lat);
   const mid=a=>(Math.min(...a)+Math.max(...a))/2;
   const scale=Math.min(390/(Math.max(...x)-Math.min(...x)||.0001),190/(Math.max(...y)-Math.min(...y)||.0001));
-  const dots=points.map((p,i)=>`<g transform="translate(${220+(p.lng-mid(x))*scale} ${120-(p.lat-mid(y))*scale})"><title>${esc(p.name)}</title><circle r="11" fill="#006d65"/><text text-anchor="middle" y="4" font-size="11" fill="white">${i+1}</text></g>`).join("");
-  return `<p>Registered stops · North up</p><svg class="plot" role="img" aria-label="Stop positions" viewBox="0 0 440 240"><defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#cfdee4"/></pattern></defs><rect width="440" height="240" fill="url(#grid)"/>${dots}</svg>`+
+  const dots=points.map((p,i)=>`<g transform="translate(${220+(p.lng-mid(x))*scale} ${120-(p.lat-mid(y))*scale})"><title>${esc(p.name)}</title><circle r="${p.bus?15:11}" fill="${p.bus?"#b64b19":"#006d65"}"/><text text-anchor="middle" y="4" font-size="11" fill="white">${i+1}</text></g>`).join("");
+  return `<p>Stop positions · North up</p><svg class="plot" role="img" aria-label="Stop positions" viewBox="0 0 440 240"><defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#cfdee4"/></pattern></defs><rect width="440" height="240" fill="url(#grid)"/>${dots}</svg>`+
     table(["Pin","Stop","Bus"],points.map((s,i)=>[i+1,s.name,s.busPlate]));
+}
+function liveCards(d){
+  return d.trips.map(t=>{
+    const tracking=t.tracking;
+    if(!tracking)return "";
+    const {fix,stops,diversion,suggestion}=tracking;
+    const fresh=tracking.fresh&&fix&&Date.now()-fix.at<=45000;
+    const time=fix?new Date(fix.at).toLocaleTimeString("en-KE",{timeZone:"Africa/Nairobi"}):"";
+    const points=stops.map(s=>({...s,busPlate:t.plate}));
+    if(fix)points.push({...fix,name:fresh?"Bus now":"Last fix",busPlate:t.plate,bus:true});
+    const idToName=id=>stops.find(s=>s.id===id)?.name;
+    return card(t.plate+" · "+(fresh?"Live":"ETA paused"),
+      '<div class="telemetry" data-at="'+(fresh?Number(fix.at):0)+'">'+
+      '<p>'+(fix?esc(fix.source)+" · "+esc(time)+" EAT":"Waiting for location")+'</p>'+
+      (tracking.deviated?'<p class="bad">Possible route deviation. Check with the crew.</p>':"")+
+      (diversion?'<p class="bad">Diversion · '+esc(diversion.status)+" · "+esc(diversion.reason)+'</p>':"")+
+      '<div class="split"><div>'+stopsMap(points)+'</div><div class="stack"><div class="estimates">'+
+      (fresh?table(["Stop","Arrival"],stops.map(s=>[s.name,s.visited?"Arrived":s.minutes==null?"—":s.minutes+" min"])):"<p>Check the last fix and contact the crew.</p>")+
+      (fresh && suggestion.length?'<p>Nearest-stop suggestion · '+esc(suggestion.map(idToName).join(" → "))+"</p>"+
+      button("Approve suggested order","approveRoute",t.id)+button("Save as approved alternative","saveAlternative",t.id):"")+"</div>"+
+      (tracking.messages.length?'<details><summary>Trip messages</summary>'+table(["From","Message"],tracking.messages.map(m=>[m.role,m.en]))+"</details>":"")+
+      '</div></div></div>');
+  }).join("");
+}
+function absences(d){
+  if(!d.absences?.length)return "";
+  return card("Absence notices",d.absences.map(a=>'<div class="row item"><div><strong>'+esc(a.name)+
+    '</strong><p>'+esc(a.from)+" to "+esc(a.until)+" · "+esc(a.period)+(a.weekly?" · weekly":"")+"</p></div>"+
+    (a.acknowledged?"Confirmed":button("Acknowledge absence","ackAbsence",a.id))+"</div>").join(""));
 }
 function overview(d){
   const metrics=[["Active trips",d.trips.length],["On board",d.trips.reduce((a,t)=>a+t.aboard,0)],
     ["Delayed",d.trips.filter(t=>t.delay>0).length],["Open incidents",d.incidents.length]];
-  return safetyCards(d)+alerts(d)+'<div class="stats">'+metrics.map(([k,v])=>`<article><small>${k}</small><b>${v}</b></article>`).join("")+"</div>"+
+  return safetyCards(d)+alerts(d)+liveCards(d)+absences(d)+'<div class="stats">'+metrics.map(([k,v])=>`<article><small>${k}</small><b>${v}</b></article>`).join("")+"</div>"+
     card("Active trips",table(["Bus","Driver","Attendant","On board","Delay (min)"],d.trips.map(t=>[t.plate,t.driverName,t.attendantName,t.aboard,t.delay]))+
       '<p>Counts reflect synced attendance. Delays are entered by staff.</p>')+
     '<div class="split">'+card("Stop map",stopsMap(d.stops))+card("Due within 30 days",reminders(d))+'</div>';
@@ -59,7 +88,7 @@ function readiness(d){
 function safetyCards(d){
   return d.trips.map(t=>{
     const notices=(t.students||[]).filter(s=>s.waitUntil || (s.check && s.check!=="closed"));
-    const outstanding=[...new Set((t.alerts||[]).filter(a=>Date.now()-a.at>=60000 &&
+    const outstanding=[...new Set((t.alerts||[]).filter(a=>!a.travel && Date.now()-a.at>=60000 &&
       !["resolved","replacement_confirmed"].includes(a.type)).flatMap(a=>a.phones.filter(p=>!a.ack.includes(p))))];
     if(!t.sos && !notices.length && !outstanding.length)return "";
     const gps=t.sos?.location;
@@ -77,9 +106,11 @@ function safetyCards(d){
 function dispatch(d){
   const registered=d.students.filter(s=>!d.trips.some(t=>t.students?.some(r=>r.id===s.id)));
   const roster=registered.map(s=>`<div class="wide rider"><label><input type="checkbox" name="rider" value="${esc(s.id)}">${esc(s.name)} · ${esc(s.admission)}</label>
-    <label hidden>Agreed fallback plan<input disabled maxlength="300" required placeholder="Where and with whom will this child stay?"></label></div>`).join("");
-  return safetyCards(d)+card("Start a trip","<p>Assign phone roles in My school on Android. Crew, guardians, coordinator and headteacher must sign in by phone before dispatch.</p>"+
+    <div hidden><label>Mapped stop<select disabled required><option value="">Choose stop…</option>${d.stops.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lng)).map(p=>`<option value="${esc(p.id)}">${esc(p.order)} · ${esc(p.name)} ${esc(p.busPlate)}</option>`).join("")}</select></label><label>Agreed fallback plan<input disabled maxlength="300" required placeholder="Where and with whom will this child stay?"></label></div></div>`).join("");
+  return safetyCards(d)+absences(d)+card("Start a trip","<p>Assign phone roles in My school on Android. Crew, guardians, coordinator and headteacher must sign in by phone before dispatch.</p>"+
     (registered.length?form("dispatch",select("bus","Bus",d.buses,"plate")+select("driver","Driver",d.drivers)+select("attendant","Attendant",d.attendants)+
+    '<label>Period<select name="period"><option value="morning">Morning</option><option value="afternoon">Afternoon</option></select></label>'+
+    '<label class="wide"><input type="checkbox" name="useTracker">Prefer a registered bus GPS tracker</label>'+
     field("coordinator","Coordinator phone","tel")+field("headteacher","Headteacher phone","tel")+
     '<label class="wide"><input type="checkbox" name="remember">Save the crew as default for this bus</label>'+
     '<div class="wide"><strong>Select riders and confirm their fallback plans</strong></div>'+roster,"Start trip"):
@@ -177,7 +208,7 @@ export function mount(api,{columns,template,parseFile}){
     if(e.target.name==="rider"){
       const label=e.target.closest(".rider").lastElementChild;
       label.hidden=!e.target.checked;
-      label.querySelector("input").disabled=!e.target.checked;
+      label.querySelectorAll("input,select").forEach(c=>c.disabled=!e.target.checked);
     }
     if(f?.dataset.op==="dispatch" && e.target.name==="bus"){
       const bus=data.buses.find(b=>b.id===e.target.value);
@@ -204,9 +235,10 @@ export function mount(api,{columns,template,parseFile}){
         return preview(action==="manual"?[input]:await parseFile(input.file,kind));
       }
       if(action==="dispatch"){
+        input.useTracker=f.elements.useTracker.checked;
         input.remember=f.elements.remember.checked;
         input.passengers=[...f.querySelectorAll("input[name=rider]:checked")].map(c=>({
-          id:c.value,plan:c.closest(".rider").querySelector("input[required]").value
+          id:c.value,stop:c.closest(".rider").querySelector("select").value,plan:c.closest(".rider").querySelector("input[required]").value
         }));
         delete input.rider;
         if(!input.passengers.length)throw Error("Select at least one rider.");
@@ -234,6 +266,12 @@ export function mount(api,{columns,template,parseFile}){
     if(!target)return;
     const {action,id}=target.dataset;
     run(async()=>{
+      if(action==="approveRoute"||action==="saveAlternative"){
+        const order=data.trips.find(t=>t.id===id).tracking.suggestion;
+        if(confirm("Approve this stop order after checking road access and safety?"))await commit({action,id,order});
+        return;
+      }
+      if(action==="ackAbsence"){await commit({action,id});return;}
       if(action==="verify"){
         const [trip,student,v]=id.split("|");
         if(confirm("Have you independently verified the substitute and guardian authorisation?"))
@@ -265,10 +303,19 @@ export function mount(api,{columns,template,parseFile}){
   run(()=>load());
   const timer=setInterval(()=>{
     if(!document.hidden&&!dirty&&page==="Overview")run(()=>load());
-  },60000);
+  },15000);
+  const age=setInterval(()=>{
+    view.querySelectorAll(".telemetry[data-at]").forEach(node=>{
+      if(Number(node.dataset.at)>0&&Date.now()-Number(node.dataset.at)>45000){
+        node.dataset.at="0";
+        node.closest("article").querySelector("h2").textContent="Last known position · ETA paused";
+        node.querySelector(".estimates").textContent="GPS update overdue. Contact the crew.";
+      }
+    });
+  },1000);
   return ()=>{
     active=false;
-    clearInterval(timer);
+    clearInterval(timer);clearInterval(age);
     nav.replaceChildren();view.replaceChildren();
     view.onsubmit=view.onclick=view.oninput=view.onchange=nav.onclick=el("refresh").onclick=null;
     el("school").textContent="";
