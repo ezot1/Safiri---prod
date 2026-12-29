@@ -1193,6 +1193,18 @@ test("school owners manage isolated buses, drivers, and stops; parents join stri
   }));
   await assertSucceeds(otherOwner.doc("schools/schoolB").set(schoolData("schoolB")));
 
+  const review = "school_verifications/schoolA";
+  const verdict = {status:"approved", name:"Sunrise Academy", administrator:"Principal A"};
+  await assertFails(owner.doc(review).set(verdict));
+  await assertFails(owner.doc("school_roster/fake").set({role:"driver"}));
+  await assertFails(owner.doc("school_audit/fake").set({action:"approved"}));
+  await assertFails(owner.collection("schools/schoolA/members").get());
+  await assertFails(parent.doc("schools/schoolA/members/parentA").set({
+    uid:"parentA", parentName:"Parent A", email:"parentA@example.org", studentName:"Child A",
+    studentGrade:"3", stopName:"Main", schoolCode:code, createdAt:timestamp(), updatedAt:timestamp(),
+  }));
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(review).set(verdict));
+  await assertFails(owner.doc(review).get());
   // School code registry: create by owner, get by signed-in parent, no list, no spoof
   await assertFails(otherOwner.doc("school_codes/" + code).set({
     schoolUid: "schoolA", schoolName: "Spoof", active: true, createdAt: timestamp(),
@@ -1247,7 +1259,8 @@ test("school owners manage isolated buses, drivers, and stops; parents join stri
   // Owner can list members and remove enrollment
   await assertSucceeds(owner.collection("schools/schoolA/members").get());
   await assertSucceeds(owner.doc("schools/schoolA/members/parentA").delete());
+  await assertSucceeds(owner.doc("schools/schoolA").update({ name: "Another School" }));
+  await assertFails(owner.collection("schools/schoolA/members").get());
   // Never grants root admin access
   await assertFails(owner.collection("students").get());
 });
-

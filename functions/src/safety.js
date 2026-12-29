@@ -142,3 +142,12 @@ exports.staffAccess = onCall(
     HttpsError,
   }),
 );
+
+exports.schoolIdentity = onCall(
+  { region: "us-central1", enforceAppCheck: true, maxInstances: 5 },
+  require("./school-identity")(database, {
+    auth: require("firebase-admin/auth").getAuth(),
+    stamp: () => require("firebase-admin/firestore").FieldValue.serverTimestamp(),
+    HttpsError,
+  }),
+);

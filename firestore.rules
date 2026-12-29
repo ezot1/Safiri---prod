@@ -223,6 +223,12 @@ service cloud.firestore {
 
     // A verified account may create one school. The path is its immutable
     // Firebase UID. Names and email domains never establish membership.
+    function schoolApproved(uid) {
+      let review = get(/databases/$(database)/documents/school_verifications/$(uid)).data;
+      let profile = get(/databases/$(database)/documents/schools/$(uid)).data;
+      return review.status == 'approved' && review.name == profile.name &&
+             review.administrator == profile.administrator;
+    }
     match /schools/{uid} {
       function ownsSchool() {
         return verifiedAccount() && request.auth.uid == uid;
@@ -255,8 +261,8 @@ service cloud.firestore {
                  isValidTimestamp(incoming().updatedAt) &&
                  (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
         }
-        allow get, list: if ownsSchool();
-        allow create, update: if ownsSchool() && isValidId(busId) && validBus();
+        allow get, list: if ownsSchool() && schoolApproved(uid);
+        allow create, update: if ownsSchool() && schoolApproved(uid) && isValidId(busId) && validBus();
         allow delete: if ownsSchool() && isValidId(busId);
       }
 
@@ -271,8 +277,8 @@ service cloud.firestore {
                  isValidTimestamp(incoming().updatedAt) &&
                  (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
         }
-        allow get, list: if ownsSchool();
-        allow create, update: if ownsSchool() && isValidId(driverId) && validSchoolDriver();
+        allow get, list: if ownsSchool() && schoolApproved(uid);
+        allow create, update: if ownsSchool() && schoolApproved(uid) && isValidId(driverId) && validSchoolDriver();
         allow delete: if ownsSchool() && isValidId(driverId);
       }
 
@@ -291,8 +297,8 @@ service cloud.firestore {
                  isValidTimestamp(incoming().updatedAt) &&
                  (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
         }
-        allow get, list: if ownsSchool() || isMember();
-        allow create, update: if ownsSchool() && isValidId(stopId) && validStop();
+        allow get, list: if schoolApproved(uid) && (ownsSchool() || isMember());
+        allow create, update: if ownsSchool() && schoolApproved(uid) && isValidId(stopId) && validStop();
         allow delete: if ownsSchool() && isValidId(stopId);
       }
 
@@ -312,9 +318,9 @@ service cloud.firestore {
                  exists(/databases/$(database)/documents/schools/$(uid)) &&
                  get(/databases/$(database)/documents/schools/$(uid)).data.joinCode == incoming().schoolCode;
         }
-        allow get: if ownsSchool() || (isSignedIn() && request.auth.uid == memberUid);
-        allow list: if ownsSchool();
-        allow create, update: if isSignedIn() && request.auth.uid == memberUid && validMember();
+        allow get: if (ownsSchool() && schoolApproved(uid)) || (isSignedIn() && request.auth.uid == memberUid);
+        allow list: if ownsSchool() && schoolApproved(uid);
+        allow create, update: if schoolApproved(uid) && isSignedIn() && request.auth.uid == memberUid && validMember();
         allow delete: if ownsSchool() || (isSignedIn() && request.auth.uid == memberUid);
       }
     }
@@ -327,14 +333,14 @@ service cloud.firestore {
       }
       allow get: if isSignedIn() && validCode();
       allow list: if false;
-      allow create: if verifiedAccount() && validCode() &&
+      allow create: if verifiedAccount() && schoolApproved(request.auth.uid) && validCode() &&
                        incoming().keys().hasAll(['schoolUid', 'schoolName', 'active', 'createdAt']) &&
                        incoming().keys().hasOnly(['schoolUid', 'schoolName', 'active', 'createdAt']) &&
                        incoming().schoolUid == request.auth.uid &&
                        isNonEmptyString(incoming().schoolName, 2, 120) &&
                        incoming().active is bool &&
                        incoming().createdAt == request.time;
-      allow update: if verifiedAccount() && validCode() &&
+      allow update: if verifiedAccount() && schoolApproved(request.auth.uid) && validCode() &&
                        existing().schoolUid == request.auth.uid &&
                        incoming().schoolUid == request.auth.uid &&
                        incoming().keys().hasOnly(['schoolUid', 'schoolName', 'active', 'createdAt']) &&

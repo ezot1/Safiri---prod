@@ -104,15 +104,17 @@ internal fun SchoolPortal(
                 if (!state.verified) {
                     VerificationControls(state, { enrollment.sendVerification() }, enrollment::refresh)
                 } else if (state.loaded) {
+                    if (state.email == "info@veritasglobaladvisory.org") SchoolReview()
                     key(state.uid, state.school, state.application) {
                         SchoolForm(state, enrollment::save)
                     }
                     if (state.school != null) {
                         HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 8.dp))
-                        SchoolWorkspaceSection(
-                            schoolUid = state.uid,
-                            schoolName = state.school.name
-                        )
+                        key(state.uid, state.school) {
+                            SchoolCheck(state.uid) {
+                                SchoolWorkspaceSection(schoolUid = state.uid, schoolName = state.school.name)
+                            }
+                        }
                     }
                 }
                 if (state.verified && !state.busy) {
@@ -141,7 +143,7 @@ internal fun SchoolForm(state: EnrollmentState, save: (String, String) -> Unit) 
     Text(when {
         school != null -> "Edit school details"
         state.application != null -> "We found a pending request for this email. Check the details before registering."
-        else -> "Register a new, empty school. No approval is needed."
+        else -> "Open an empty workspace now. School verification unlocks student and fleet records."
     })
     OutlinedTextField(name, { name = it.take(120) }, label = { Text("School name") },
         singleLine = true, enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("school_name"))
