@@ -284,7 +284,9 @@ service cloud.firestore {
 
       match /stops/{stopId} {
         function isMember() {
-          return isSignedIn() && exists(/databases/$(database)/documents/schools/$(uid)/members/$(request.auth.uid));
+          return isSignedIn() && request.auth.token.phone_number is string &&
+                 get(/databases/$(database)/documents/schools/$(uid)/parent_access/$(request.auth.uid)).data.phone == request.auth.token.phone_number &&
+                 exists(/databases/$(database)/documents/schools/$(uid)/members/$(request.auth.uid));
         }
         function validStop() {
           return incoming().keys().hasAll(['name', 'busPlate', 'order', 'updatedAt']) &&

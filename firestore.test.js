@@ -1182,7 +1182,7 @@ test("only a verified recipient can convert a pending application, atomically an
   require("node:assert/strict").equal((await query(user).limit(1).get()).size, 0);
 });
 
-test("school owners manage isolated buses, drivers, and stops; parents join strictly via matching join code", async () => {
+test("school owners manage isolated buses, drivers, and stops; parents need verified access for stops", async () => {
   const owner = newSchoolUser("schoolA");
   const otherOwner = newSchoolUser("schoolB");
   const parent = newSchoolUser("parentA");
@@ -1252,8 +1252,15 @@ test("school owners manage isolated buses, drivers, and stops; parents join stri
     studentName: "Liam", studentGrade: "Grade 4", stopName: "Westlands Stage",
     schoolCode: code, createdAt: timestamp(), updatedAt: timestamp(),
   }));
-  // Once joined, parent can read school stops (not drivers/buses or other members)
-  await assertSucceeds(parent.doc("schools/schoolA/stops/stop1").get());
+  // A code and self-reported child details alone cannot reveal pickup points.
+  await assertFails(parent.doc("schools/schoolA/stops/stop1").get());
+  const link = "schools/schoolA/parent_access/parentA";
+  const verifiedParent = testEnv.authenticatedContext("parentA", {phone_number:"+254700000000"}).firestore();
+  await assertFails(verifiedParent.doc(link).set({phone:"+254700000000"}));
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(link).set({phone:"+254700000000"}));
+  await assertSucceeds(verifiedParent.doc("schools/schoolA/stops/stop1").get());
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(link).delete());
+  await assertFails(verifiedParent.doc("schools/schoolA/stops/stop1").get());
   await assertFails(parent.collection("schools/schoolA/members").get());
   await assertFails(parent.doc("schools/schoolA/buses/bus1").get());
   // Owner can list members and remove enrollment

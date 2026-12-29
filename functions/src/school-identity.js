@@ -54,6 +54,11 @@ module.exports = function identity(db, { HttpsError, stamp, auth }) {
         for (const item of matches) {
           if (!item.needsBinding) continue;
           tx.update(roster.doc(item.memberId), { uid, boundAt: stamp() });
+          if (item.role === "parent") {
+            tx.set(db.doc("schools/" + item.schoolId + "/parent_access/" + uid), {
+              phone: "+" + phone, assignedAt: stamp(),
+            });
+          }
           audit(tx, item.schoolId, uid, "bind", item.memberId);
         }
         return { roles: matches.map(({ schoolId, role }) =>
@@ -61,7 +66,7 @@ module.exports = function identity(db, { HttpsError, stamp, auth }) {
       });
     }
 
-    if (!user.token.email_verified || !user.token.email) deny();
+    if (user.token.firebase?.sign_in_provider === "phone" || !user.token.email_verified || !user.token.email) deny();
     if (action === "next" || action === "decide") {
       if (!isOwner(user)) deny();
       if (action === "next") {
@@ -118,6 +123,8 @@ module.exports = function identity(db, { HttpsError, stamp, auth }) {
         if (!existing?.active) tx.set(entry, { schoolId: uid, phone, role, active: true, at: stamp() });
       } else {
         if (!existing?.active) fail("not-found", "No active assignment.");
+        if (role === "parent" && existing.uid)
+          tx.delete(db.doc("schools/" + uid + "/parent_access/" + id(existing.uid)));
         tx.delete(entry);
       }
       audit(tx, uid, uid, action, key);

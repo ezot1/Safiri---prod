@@ -68,7 +68,8 @@ fun LoginScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
     }
 
     var phonePortal by rememberSaveable { mutableStateOf(false) }
-    if (phonePortal) {
+    val restoredPhone by viewModel.restoredPhone.collectAsStateWithLifecycle()
+    if (phonePortal || restoredPhone) {
         PhonePortal(modifier) { phonePortal = false }
         return
     }
