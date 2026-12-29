@@ -1182,7 +1182,7 @@ test("only a verified recipient can convert a pending application, atomically an
   require("node:assert/strict").equal((await query(user).limit(1).get()).size, 0);
 });
 
-test("school owners manage isolated buses, drivers, and stops; parents join strictly via matching join code", async () => {
+test("school owners manage isolated buses, drivers, and stops; parents need verified access for stops", async () => {
   const owner = newSchoolUser("schoolA");
   const otherOwner = newSchoolUser("schoolB");
   const parent = newSchoolUser("parentA");
@@ -1193,6 +1193,18 @@ test("school owners manage isolated buses, drivers, and stops; parents join stri
   }));
   await assertSucceeds(otherOwner.doc("schools/schoolB").set(schoolData("schoolB")));
 
+  const review = "school_verifications/schoolA";
+  const verdict = {status:"approved", name:"Sunrise Academy", administrator:"Principal A"};
+  await assertFails(owner.doc(review).set(verdict));
+  await assertFails(owner.doc("school_roster/fake").set({role:"driver"}));
+  await assertFails(owner.doc("school_audit/fake").set({action:"approved"}));
+  await assertFails(owner.collection("schools/schoolA/members").get());
+  await assertFails(parent.doc("schools/schoolA/members/parentA").set({
+    uid:"parentA", parentName:"Parent A", email:"parentA@example.org", studentName:"Child A",
+    studentGrade:"3", stopName:"Main", schoolCode:code, createdAt:timestamp(), updatedAt:timestamp(),
+  }));
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(review).set(verdict));
+  await assertFails(owner.doc(review).get());
   // School code registry: create by owner, get by signed-in parent, no list, no spoof
   await assertFails(otherOwner.doc("school_codes/" + code).set({
     schoolUid: "schoolA", schoolName: "Spoof", active: true, createdAt: timestamp(),
@@ -1204,14 +1216,23 @@ test("school owners manage isolated buses, drivers, and stops; parents join stri
   await assertFails(parent.collection("school_codes").get());
   await assertFails(otherOwner.doc("school_codes/" + code).delete());
 
-  // Isolated buses, drivers, stops
-  await assertSucceeds(owner.doc("schools/schoolA/buses/bus1").set({
+  // Only the callable may write fleet and assignment state
+  for (const path of ["buses/bus1", "drivers/drv1", "trips/t1", "incidents/i1",
+    "buses/bus1/documents/insurance","students/s1","attendants/a1","parents/p1"]) {
+    const ref = owner.doc("schools/schoolA/" + path);
+    await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(ref.path).set({active:true}));
+    await assertFails(ref.update({active:false}));
+    await assertFails(ref.delete());
+    if (path === "buses/bus1" || path === "drivers/drv1") await assertSucceeds(ref.get());
+    else await assertFails(ref.get());
+  }
+  await assertFails(owner.doc("schools/schoolA/buses/bus1").set({
     plate: "KDG 101A", capacity: 32, active: true, createdAt: timestamp(), updatedAt: timestamp(),
   }));
   await assertFails(otherOwner.doc("schools/schoolA/buses/bus1").get());
   await assertFails(parent.doc("schools/schoolA/buses/bus1").get());
 
-  await assertSucceeds(owner.doc("schools/schoolA/drivers/drv1").set({
+  await assertFails(owner.doc("schools/schoolA/drivers/drv1").set({
     name: "Grace Wanjiku", email: "grace@sunrise.ke", busPlate: "KDG 101A",
     active: true, createdAt: timestamp(), updatedAt: timestamp(),
   }));
@@ -1240,14 +1261,130 @@ test("school owners manage isolated buses, drivers, and stops; parents join stri
     studentName: "Liam", studentGrade: "Grade 4", stopName: "Westlands Stage",
     schoolCode: code, createdAt: timestamp(), updatedAt: timestamp(),
   }));
-  // Once joined, parent can read school stops (not drivers/buses or other members)
-  await assertSucceeds(parent.doc("schools/schoolA/stops/stop1").get());
+  // A code and self-reported child details alone cannot reveal pickup points.
+  await assertFails(parent.doc("schools/schoolA/stops/stop1").get());
+  const link = "schools/schoolA/parent_access/parentA";
+  const verifiedParent = testEnv.authenticatedContext("parentA", {phone_number:"+254700000000"}).firestore();
+  await assertFails(verifiedParent.doc(link).set({phone:"+254700000000"}));
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(link).set({phone:"+254700000000"}));
+  await assertSucceeds(verifiedParent.doc("schools/schoolA/stops/stop1").get());
+  await testEnv.withSecurityRulesDisabled(ctx => ctx.firestore().doc(link).delete());
+  await assertFails(verifiedParent.doc("schools/schoolA/stops/stop1").get());
   await assertFails(parent.collection("schools/schoolA/members").get());
   await assertFails(parent.doc("schools/schoolA/buses/bus1").get());
   // Owner can list members and remove enrollment
   await assertSucceeds(owner.collection("schools/schoolA/members").get());
   await assertSucceeds(owner.doc("schools/schoolA/members/parentA").delete());
+  await assertSucceeds(owner.doc("schools/schoolA").update({ name: "Another School" }));
+  await assertFails(owner.collection("schools/schoolA/members").get());
   // Never grants root admin access
   await assertFails(owner.collection("students").get());
 });
 
+test("schoolFleet isolates identical rosters and serializes competing dispatches", async () => {
+  const assert = require("node:assert/strict");
+  const {initializeApp, deleteApp} = require("firebase-admin/app");
+  const {getFirestore,FieldValue} = require("firebase-admin/firestore");
+  const app = initializeApp({projectId:PROJECT_ID},"fleet-test");
+  const db = getFirestore(app);
+  try {
+    const api = require("./functions/src/fleet")(db, {
+      HttpsError:Error, stamp:()=>FieldValue.serverTimestamp(),
+      auth:{getUser:async uid=>({email:uid+"@example.org",emailVerified:true,tokensValidAfterTime:"2025-01-01"})},
+      now:()=>Date.parse("2027-02-01T05:00:00Z"),
+    });
+    const call = (uid,action,data={}) => api({auth:{uid,token:{email:uid+"@example.org",email_verified:true,
+      auth_time:1800000000}},data:{schoolId:uid,action,...data}});
+    const first = "fleetA", second = "fleetB";
+    const rows = {buses:[{plate:"KDB 100F",capacity:22}],
+      drivers:[{name:"Test driver",email:"driver@example.org",phone:"0700000001"}],
+      attendants:[{name:"Test attendant",phone:"0700000002"}]};
+    for (const uid of [first,second]) {
+      const profile = {ownerUid:uid,name:"School",administrator:"Admin"};
+      await db.doc("schools/"+uid).set(profile);
+      await assert.rejects(call(uid,"dashboard"),/permission-denied/);
+      await db.doc("school_verifications/"+uid).set({...profile,status:"approved"});
+      for (const [kind,list] of Object.entries(rows)) await call(uid,"import",{kind,rows:list});
+      await assert.rejects(call(uid,"import",{kind:"buses",rows:rows.buses}),/failed-precondition/);
+    }
+    const legacy = db.doc("schools/"+second+"/drivers/legacy");
+    await legacy.set({name:"Legacy driver",email:"legacy@example.org",active:true,busPlate:"KDB 100F"});
+    await assert.rejects(call(second,"linkDriver",{id:"legacy",phone:"0700000001"}),/failed-precondition/);
+    await call(second,"linkDriver",{id:"legacy",phone:"0700000009"});
+    assert.equal((await legacy.get()).get("phone"),"254700000009");
+    assert.equal((await legacy.get()).get("busPlate"),"KDB 100F");
+    await assert.rejects(call(second,"linkDriver",{id:"legacy",phone:"0700000008"}),/failed-precondition/);
+    const {rosterKey}=require("./functions/src/fleet-policy");
+    const phones={driver:"254700000001",attendant:"254700000002",coordinator:"254700000004",
+      headteacher:"254700000005",parent:"254700000006"};
+    const bind=async(role,phone)=>db.doc("school_roster/"+rosterKey(first,phone,role))
+      .set({schoolId:first,phone,role,active:true,uid:role+"User"});
+    await call(first,"import",{kind:"parents",rows:[{name:"Test Parent",phone:phones.parent}]});
+    await call(first,"import",{kind:"students",rows:[{name:"Student A",admission:"AD1",guardian:phones.parent}]});
+    for(const [role,phone] of Object.entries(phones))await bind(role,phone);
+    let clock=Date.parse("2027-02-01T05:00:00Z");
+    const trips=require("./functions/src/school-trips").handler(db,{HttpsError:Error,now:()=>clock,
+      auth:{getUser:async uid=>({phoneNumber:phones[uid.replace("User","")],tokensValidAfterTime:"2025-01-01"})}});
+    const event=(role,action,more={})=>trips({auth:{uid:role+"User",token:{phone_number:phones[role],
+      firebase:{sign_in_provider:"phone"},auth_time:1800000000}},
+      data:{schoolId:first,role,action,eventId:require("node:crypto").randomUUID(),...more}});
+    const snap = await call(first,"dashboard");
+    const crew = {bus:snap.buses[0].id,driver:snap.drivers[0].id,attendant:snap.attendants[0].id};
+    await assert.rejects(call(second,"dispatch",crew),/failed-precondition/);
+    await call(first,"service",{bus:crew.bus,due:"2027-04-01",notes:"Oil change"});
+    await call(first,"check",{bus:crew.bus,checks:{brakes:true,tyres:true,lights:true,seatbelts:true,exits:true}});
+    const upload = (label,expiry) => call(first,"document",{label,expiry,id:label==="licence"?crew.driver:crew.bus,
+      file:"data:image/jpeg;base64,/9j/"+ "A".repeat(400)});
+    for (const label of ["insurance","inspection"]) await upload(label,"2027-06-01");
+    await upload("licence","2027-01-31");
+    await assert.rejects(call(first,"dispatch",crew),/failed-precondition/);
+    await upload("licence","2027-06-01");
+    const student=snap.students[0].id;
+    Object.assign(crew,{coordinator:phones.coordinator,headteacher:phones.headteacher,remember:true,
+      passengers:[{id:student,plan:"Return to school with the attendant"}]});
+    const attempts = await Promise.allSettled([call(first,"dispatch",crew),call(first,"dispatch",crew)]);
+    require("node:assert/strict").equal(attempts.filter(r=>r.status==="fulfilled").length,1);
+    const active = (await call(first,"monitor")).trips[0];
+    assert.equal((await call(first,"dashboard")).buses[0].defaultDriver,crew.driver);
+    require("node:assert/strict").equal((await call(second,"monitor")).trips.length,0);
+    await assert.rejects(call(first,"update",{id:active.id,aboard:0,delay:10}),/failed-precondition/);
+    const trip=active.id;
+    const board={trip,student,version:0,eventId:"board_once"};
+    await assert.rejects(event("driver","board",board),/failed-precondition/);
+    await event("attendant","board",board);
+    await event("attendant","board",board);
+    assert.equal((await event("driver","list")).trips[0].students.length,0);
+    assert.equal((await call(first,"monitor")).trips[0].aboard,1);
+    await event("attendant","waiting",{trip,student,version:1});
+    const {deadlines}=require("./functions/src/trip-delivery");
+    clock+=299999;
+    await deadlines(db,clock);
+    assert.equal((await event("headteacher","list")).trips[0].alerts.length,0);
+    assert.ok((await event("coordinator","list")).trips[0].alerts.some(a=>a.type==="call_required"));
+    await deadlines(db,++clock);
+    assert.equal((await event("headteacher","list")).trips[0].alerts[0].type,"follow_plan");
+    await event("attendant","endCheck",{trip});
+    await event("attendant","missing",{trip,student,version:3});
+    for(const role of ["coordinator","headteacher"])
+      assert.ok((await event(role,"list")).trips[0].alerts.some(a=>a.type==="missing_child"));
+    await assert.rejects(event("attendant","close",{trip,student,version:4}),/failed-precondition/);
+    await assert.rejects(call(first,"finish",{id:active.id}),/failed-precondition/);
+    await event("parent","safe",{trip,student,version:4});
+    await assert.rejects(event("parent","close",{trip,student,version:5}),/failed-precondition/);
+    await event("attendant","close",{trip,student,version:5});
+    await call(first,"update",{id:active.id,delay:10});
+    await call(first,"report",{bus:crew.bus,detail:"Mechanical problem"});
+    const issue = (await call(first,"monitor")).incidents[0];
+    await call(first,"acknowledge",{id:issue.id});
+    await call(first,"resolve",{id:issue.id,resolution:"Checked and repaired"});
+    await call(first,"update",{id:active.id,delay:5});
+    await call(first,"finish",{id:active.id});
+    await call(first,"import",{kind:"attendants",rows:[{name:"Replacement",phone:"0700000003"}]});
+    await bind("attendant","254700000003");
+    const substitute = (await call(first,"dashboard")).attendants.find(a=>a.id!==crew.attendant);
+    await call(first,"dispatch",{...crew,attendant:substitute.id,remember:false});
+    const next = await call(first,"dashboard");
+    assert.equal(next.trips[0].temporary,true);
+    assert.equal(next.buses[0].defaultAttendant,crew.attendant);
+  } finally { await deleteApp(app); }
+});

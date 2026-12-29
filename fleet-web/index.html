@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Safiri • School transport</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div id="auth"><article><div class="logo"><b>S</b> Safiri</div><small>School transport</small>
+<h1>School sign-in</h1><p>Use the verified administrator account you registered in Safiri.</p>
+<form id="login"><label>Email<input type="email" autocomplete="username" name="email" required></label>
+<label>Password<input type="password" autocomplete="current-password" name="password" required></label>
+<button disabled>Sign in</button></form>
+<button disabled id="google" class="outline">Continue with Google</button>
+<p id="authError" role="alert">Connecting to your school…</p></article></div>
+<div id="shell" hidden>
+<aside><div class="logo"><b>S</b> Safiri</div><small>School transport</small>
+<nav aria-label="School operations"></nav>
+<footer><strong id="school"></strong><button id="logout" class="outline">Sign out</button></footer></aside>
+<main><header><div><small id="day">Nairobi · EAT</small><h1 id="title">Operations</h1></div>
+<button id="refresh" class="outline">Refresh</button></header>
+<p id="status" role="status" aria-live="polite"></p>
+<div id="view"></div></main>
+</div>
+<script type="module" src="./main.js"></script>
+</body></html>

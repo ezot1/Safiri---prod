@@ -243,6 +243,8 @@ class AppViewModel internal constructor(
         if (school) enrollment.show()
     }
 
+    private val _restoredPhone = MutableStateFlow(false)
+    internal val restoredPhone = _restoredPhone.asStateFlow()
     private val _signingIn = MutableStateFlow(false)
     val signingIn = _signingIn.asStateFlow()
     private val _signInMessage = MutableStateFlow<String?>(null)
@@ -4023,13 +4025,23 @@ class AppViewModel internal constructor(
                 val previous = restoredUid
                 restoredUid = null
                 enrollment.bind(fbUser)
-                if (fbUser == null) _googleSetup.value = false
+                if (fbUser == null) {
+                    _restoredPhone.value = false
+                    _googleSetup.value = false
+                }
                 if (previous != null && previous != fbUser?.uid) _signingIn.value = false
                 if (fbUser != null) {
                     // Explicit login and account creation already own their navigation.
                     if (previous == fbUser.uid) viewModelScope.launch {
                         try {
-                            _signInMessage.value = finishSignIn(fbUser)
+                            // Restored phone sessions use school roles, never legacy email routing.
+                            val phoneSession = !fbUser.phoneNumber.isNullOrBlank() &&
+                                (fbUser.email.isNullOrBlank() || runCatching {
+                                    fbUser.getIdToken(false).await().signInProvider == "phone"
+                                }.getOrDefault(true))
+                            if (auth.currentUser?.uid != fbUser.uid) return@launch
+                            if (phoneSession) _restoredPhone.value = true
+                            else _signInMessage.value = finishSignIn(fbUser)
                         } finally {
                             _signingIn.value = false
                         }

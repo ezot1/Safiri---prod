@@ -199,53 +199,34 @@ class SchoolWorkspaceRepository(private val db: FirebaseFirestore) {
         code
     }
 
+    suspend fun fleet(schoolUid: String, action: String, fields: Map<String, Any> = emptyMap()): Map<*, *> {
+        check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == schoolUid)
+        val api = com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+        val result = api.getHttpsCallable("schoolFleet").call(fields + mapOf(
+            "action" to action, "schoolId" to schoolUid)).await()
+        return result.data as Map<*, *>
+    }
+
     suspend fun addBus(schoolUid: String, plate: String, capacity: Int): Result<Unit> = runSafely {
-        val cleanPlate = plate.trim().uppercase()
-        require(cleanPlate.length in 2..24) { "Enter a valid bus plate." }
-        val cleanCapacity = capacity.coerceIn(1, 120)
-        val id = "bus_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        schoolDoc(schoolUid).collection("buses").document(id).set(
-            mapOf(
-                "plate" to cleanPlate,
-                "capacity" to cleanCapacity,
-                "active" to true,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+        fleet(schoolUid, "import", mapOf("kind" to "buses",
+            "rows" to listOf(mapOf("plate" to plate, "capacity" to capacity))))
+        Unit
     }
 
     suspend fun deleteBus(schoolUid: String, busId: String): Result<Unit> = runSafely {
-        schoolDoc(schoolUid).collection("buses").document(busId).delete().await()
+        fleet(schoolUid, "remove", mapOf("kind" to "buses", "id" to busId))
+        Unit
     }
 
-    suspend fun addDriver(
-        schoolUid: String,
-        name: String,
-        email: String,
-        busPlate: String
-    ): Result<Unit> = runSafely {
-        val cleanName = name.trim()
-        val cleanEmail = email.trim().lowercase()
-        val cleanPlate = busPlate.trim().uppercase()
-        require(cleanName.length in 2..100) { "Enter driver name." }
-        require(cleanEmail.length in 3..160 && cleanEmail.contains("@")) { "Enter a valid email." }
-        require(cleanPlate.isEmpty() || cleanPlate.length in 2..24) { "Enter a valid bus plate." }
-        val id = "drv_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        schoolDoc(schoolUid).collection("drivers").document(id).set(
-            mapOf(
-                "name" to cleanName,
-                "email" to cleanEmail,
-                "busPlate" to cleanPlate,
-                "active" to true,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+    suspend fun addDriver(schoolUid: String, name: String, email: String, phone: String): Result<Unit> = runSafely {
+        fleet(schoolUid, "import", mapOf("kind" to "drivers",
+            "rows" to listOf(mapOf("name" to name, "email" to email, "phone" to phone))))
+        Unit
     }
 
     suspend fun deleteDriver(schoolUid: String, driverId: String): Result<Unit> = runSafely {
-        schoolDoc(schoolUid).collection("drivers").document(driverId).delete().await()
+        fleet(schoolUid, "remove", mapOf("kind" to "drivers", "id" to driverId))
+        Unit
     }
 
     suspend fun addStop(

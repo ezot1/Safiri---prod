@@ -67,6 +67,13 @@ fun LoginScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
         return
     }
 
+    var phonePortal by rememberSaveable { mutableStateOf(false) }
+    val restoredPhone by viewModel.restoredPhone.collectAsStateWithLifecycle()
+    if (phonePortal || restoredPhone) {
+        PhonePortal(modifier) { phonePortal = false }
+        return
+    }
+
     if (parentSetup) {
         ParentSignupScreen(viewModel, onBackToLogin = {
             if (viewModel.googleSignedInEmail != null) viewModel.signOut()
@@ -109,7 +116,11 @@ fun LoginScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
                     }
                 }
                 Text("Sign in", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Parents, drivers and admins use the same sign-in. Your account opens the right dashboard.",
+                if (viewModel.isFirebaseAuthEnabled) {
+                    OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                        onClick = { phonePortal = true }) { Text("School phone sign-in") }
+                }
+                Text("Parents, drivers and attendants can check their school assignments by phone. Use email for existing dashboards.",
                     color = TextSecondaryColor, style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(email, { email = it.take(254); resetError() },
                     enabled = !busy, label = { Text("Email address") }, singleLine = true,
