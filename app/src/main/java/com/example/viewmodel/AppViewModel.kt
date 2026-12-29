@@ -236,6 +236,19 @@ class AppViewModel internal constructor(
     }
 
     // --- AUTHENTICATION STATE ---
+    private val _googleSetup = MutableStateFlow(false)
+    val googleSetup = _googleSetup.asStateFlow()
+    fun chooseGoogleSetup(school: Boolean) {
+        _googleSetup.value = false
+        if (school) enrollment.show()
+    }
+
+    private val _signingIn = MutableStateFlow(false)
+    val signingIn = _signingIn.asStateFlow()
+    private val _signInMessage = MutableStateFlow<String?>(null)
+    val signInMessage = _signInMessage.asStateFlow()
+    fun dismissSignInMessage() { _signInMessage.value = null }
+
     private val _currentUser = MutableStateFlow<String?>(null)
     val currentUser: StateFlow<String?> = _currentUser.asStateFlow()
 
@@ -1454,19 +1467,6 @@ class AppViewModel internal constructor(
             else -> rawMsg.ifBlank { "Authentication failed. Please try again." }
         }
     }
-
-    private val _googleSetup = MutableStateFlow(false)
-    val googleSetup = _googleSetup.asStateFlow()
-    fun chooseGoogleSetup(school: Boolean) {
-        _googleSetup.value = false
-        if (school) enrollment.show()
-    }
-
-    private val _signingIn = MutableStateFlow(false)
-    val signingIn = _signingIn.asStateFlow()
-    private val _signInMessage = MutableStateFlow<String?>(null)
-    val signInMessage = _signInMessage.asStateFlow()
-    fun dismissSignInMessage() { _signInMessage.value = null }
 
     private fun signInError(error: Exception): String = when {
         error.unwrapFirestoreException()?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->

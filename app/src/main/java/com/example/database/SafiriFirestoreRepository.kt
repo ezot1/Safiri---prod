@@ -55,6 +55,11 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                 FirestoreUserProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
+            // FirestoreUserProfile defaults to PARENT for deserialization. A missing
+            // server field must never select a dashboard.
+            if (snap.exists()) check(profile != null && snap.getString("role") == profile.role) {
+                "School profile is incomplete. Ask your administrator to check your account."
+            }
             Result.success(profile)
         } catch (e: CancellationException) {
             throw e
