@@ -52,6 +52,32 @@ class NoPlayServicesTest {
         }
     }
 
+    @Test fun firstTimeOptionsDoNotReplaceTheCommonSignInForm() {
+        val vm = AppViewModel(app)
+        ui.setContent { MyApplicationTheme { LoginScreen(viewModel = vm) } }
+        ui.onNodeWithTag("email_input").performTextInput("staff@example.org")
+        ui.onNodeWithTag("password_input").performTextInput("test-password")
+        ui.onNodeWithContentDescription("Show password").performClick()
+        ui.onNodeWithContentDescription("Hide password").performClick()
+        for ((tag, action) in listOf("role_driver_card" to "activate_account",
+            "role_admin_card" to "open_school", "role_parent_card" to "new_parent")) {
+            ui.onNodeWithTag(tag).performScrollTo().performClick()
+            ui.onNodeWithTag(action).assertExists()
+            ui.onNodeWithTag("email_input").assertTextContains("staff@example.org")
+            ui.onNodeWithTag("submit_button").assertIsEnabled()
+        }
+    }
+
+    @Test fun blankCredentialsShowInlineGuidance() {
+        val vm = AppViewModel(app)
+        ui.setContent { MyApplicationTheme { LoginScreen(viewModel = vm) } }
+        ui.onNodeWithTag("submit_button").performScrollTo().performClick()
+        ui.onNodeWithText("Enter a valid email address.").assertExists()
+        ui.onNodeWithTag("email_input").performTextInput("driver@example.org")
+        ui.onNodeWithTag("submit_button").performScrollTo().performClick()
+        ui.onNodeWithText("Enter your password.").assertExists()
+    }
+
     @Test fun parentContinuesWithMatchingPasswordsWithoutAnExternalAccount() {
         assertFalse(app.hasPlayServices())
         val vm = AppViewModel(app)

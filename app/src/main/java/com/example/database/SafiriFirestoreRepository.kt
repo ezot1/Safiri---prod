@@ -55,6 +55,11 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
                 FirestoreUserProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
+            // FirestoreUserProfile defaults to PARENT for deserialization. A missing
+            // server field must never select a dashboard.
+            if (snap.exists()) check(profile != null && snap.getString("role") == profile.role) {
+                "School profile is incomplete. Ask your administrator to check your account."
+            }
             Result.success(profile)
         } catch (e: CancellationException) {
             throw e
@@ -62,6 +67,15 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
             handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
+    }
+
+    // Do not open a staff dashboard until its current permission is confirmed.
+    suspend fun staffApproved(uid: String, driver: Boolean): Boolean {
+        val record = db.collection(if (driver) COLLECTION_DRIVERS else "admins").document(uid)
+            .get(com.google.firebase.firestore.Source.SERVER).awaitResult()
+        return if (driver) record.getBoolean("active") == true &&
+            record.getString("busPlate").orEmpty().length in 2..24
+        else record.exists()
     }
 
     // Watch the authority document itself. A profile can stay unchanged

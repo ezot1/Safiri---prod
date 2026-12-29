@@ -89,6 +89,13 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.sin
 import kotlin.math.cos
 
+internal fun accountRole(role: String): UserRole? = when (role) {
+    "PARENT" -> UserRole.PARENT
+    "DRIVER" -> UserRole.DRIVER
+    "ADMIN" -> UserRole.ADMIN
+    else -> null
+}
+
 class AppViewModel internal constructor(
     application: Application,
     private val clearCredentials: suspend () -> Unit
@@ -229,6 +236,19 @@ class AppViewModel internal constructor(
     }
 
     // --- AUTHENTICATION STATE ---
+    private val _googleSetup = MutableStateFlow(false)
+    val googleSetup = _googleSetup.asStateFlow()
+    fun chooseGoogleSetup(school: Boolean) {
+        _googleSetup.value = false
+        if (school) enrollment.show()
+    }
+
+    private val _signingIn = MutableStateFlow(false)
+    val signingIn = _signingIn.asStateFlow()
+    private val _signInMessage = MutableStateFlow<String?>(null)
+    val signInMessage = _signInMessage.asStateFlow()
+    fun dismissSignInMessage() { _signInMessage.value = null }
+
     private val _currentUser = MutableStateFlow<String?>(null)
     val currentUser: StateFlow<String?> = _currentUser.asStateFlow()
 
@@ -1434,7 +1454,7 @@ class AppViewModel internal constructor(
             code == "ERROR_WRONG_PASSWORD" || code == "ERROR_INVALID_CREDENTIAL" || code == "INVALID_LOGIN_CREDENTIALS" ->
                 "Invalid email or password."
             code == "ERROR_USER_NOT_FOUND" || code == "USER_NOT_FOUND" ->
-                "No account found for this email. Please register a Parent account."
+                "Check your email and password, or activate your school invitation."
             code == "ERROR_USER_DISABLED" || code == "USER_DISABLED" ->
                 "This account is disabled. Contact your school administrator."
             code == "ERROR_OPERATION_NOT_ALLOWED" ||
@@ -1448,8 +1468,96 @@ class AppViewModel internal constructor(
         }
     }
 
-    // Sign in logic enforcing Firebase credentials, role separation, and fail-closed lookup
-    fun signIn(email: String, passwordRaw: String = "", role: UserRole, onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
+    private fun signInError(error: Exception): String = when {
+        error.unwrapFirestoreException()?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+            "Your school access could not be confirmed. Ask the school to check your invitation or bus assignment."
+        error is com.google.firebase.FirebaseNetworkException ->
+            "Check your connection and sign in again."
+        error is com.google.firebase.FirebaseTooManyRequestsException ->
+            "Too many attempts. Wait a few minutes before trying again."
+        else -> authErrorMessage(error)
+    }
+
+    // Email, Google and restored sessions all use this server-authorized path.
+    // A missing profile is distinct from a failed or forbidden read.
+    private suspend fun openAccount(user: FirebaseUser, expected: UserRole? = null) {
+        val auth = checkNotNull(firebaseAuth)
+        val repo = checkNotNull(firestoreRepository) { "Account service unavailable. Try again later." }
+        val email = user.email.orEmpty().trim().lowercase()
+        check(email.isNotBlank()) { "An email address is required to sign in." }
+        var profile = repo.getUserProfile(user.uid).getOrThrow()
+        if (profile == null && auth.currentUser?.uid == user.uid && isPlatformOwner) {
+            // The verified operator already has a server grant. Never infer admin from a UI choice.
+            val operator = FirestoreUserProfile(id = user.uid, userId = user.uid,
+                email = email, displayName = user.displayName?.takeIf { it.isNotBlank() }
+                    ?: email.substringBefore("@"), role = "ADMIN")
+            repo.createUserProfile(operator).getOrThrow()
+            profile = operator
+        }
+        check(auth.currentUser?.uid == user.uid) { "Account changed. Please sign in again." }
+        if (profile == null) {
+            check(expected == null || expected == UserRole.ADMIN) { "Your school profile is missing." }
+            // A new Google identity must choose setup explicitly. No profile is created by sign-in.
+            if (user.providerData.any { it.providerId == "google.com" } &&
+                user.providerData.none { it.providerId == "password" }) {
+                _googleSetup.value = true
+                return
+            }
+            // An independent owner has no access to the original school's fleet.
+            enrollment.show()
+            return
+        }
+        val role = accountRole(profile.role)
+        check(profile.userId == user.uid && role != null) { "Your school profile is incomplete. Contact your school." }
+        check(expected == null || expected == role) { "This account uses another portal." }
+        when (role) {
+            UserRole.ADMIN -> check(isPlatformOwner || repo.staffApproved(user.uid, driver = false)) {
+                "Administrator access is inactive. Ask your school to check your invitation."
+            }
+            UserRole.DRIVER -> check(repo.staffApproved(user.uid, driver = true)) {
+                "Ask your administrator to activate your driver account and assign a bus."
+            }
+            UserRole.PARENT -> Unit
+        }
+        check(auth.currentUser?.uid == user.uid) { "Account changed. Please sign in again." }
+        val name = profile.displayName.ifBlank {
+            user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@")
+        }
+        enrollment.bind(user)
+        _currentUserName.value = name
+        _currentUserPhone.value = profile.phone.orEmpty()
+        profile.notificationChannel?.let { raw ->
+            runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
+                _notificationDeliveryChannel.value = ch
+            }
+        }
+        _currentUser.value = email
+        _currentRole.value = role
+        startFirestoreRealtimeSync(user.uid, role)
+        viewModelScope.launch { cacheFirebaseEmailUser(email, name, role) }
+    }
+
+    private suspend fun finishSignIn(user: FirebaseUser, expected: UserRole? = null): String? {
+        return try {
+            if (withTimeoutOrNull(20000L) { openAccount(user, expected); true } == true) return null
+            "Your profile took too long to load. Check your connection and try again."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            signInError(e)
+        }.also {
+            if (firebaseAuth?.currentUser?.uid == user.uid) firebaseAuth?.signOut()
+        }
+    }
+
+    fun signIn(email: String, passwordRaw: String = "", role: UserRole? = null,
+               onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
+        if (_signingIn.value) {
+            onComplete(false, "Please wait a moment before trying again.")
+            return
+        }
+        _signingIn.value = true
+        _signInMessage.value = null
         viewModelScope.launch {
             try {
                 val trimmedEmail = email.trim().lowercase()
@@ -1476,7 +1584,7 @@ class AppViewModel internal constructor(
                         "ADMIN" -> UserRole.ADMIN
                         else -> UserRole.PARENT
                     }
-                    if (localRole != role) {
+                    if (role != null && localRole != role) {
                         val expectedPortal = when (localRole) {
                             UserRole.PARENT -> "Parent"
                             UserRole.DRIVER -> "Driver"
@@ -1493,254 +1601,52 @@ class AppViewModel internal constructor(
                     onComplete(true, "Signed in successfully!")
                     return@launch
                 }
-
                 val auth = firebaseAuth
                 if (auth == null) {
-                    recordSignInAttempt(trimmedEmail, success = false)
-                    onComplete(
-                        false,
-                        "No account found for this email, or Firebase Authentication is unavailable. Please try again or register."
-                    )
+                    onComplete(false, "Account service unavailable. Please try again later.")
                     return@launch
                 }
-
-                val firebaseUser = auth.signInWithEmailAndPassword(trimmedEmail, passwordRaw).await().user
-                if (firebaseUser == null) {
-                    recordSignInAttempt(trimmedEmail, success = false)
-                    onComplete(false, "Authentication completed without a user session.")
+                val userSession = auth.signInWithEmailAndPassword(trimmedEmail, passwordRaw).await().user
+                if (userSession == null) {
+                    onComplete(false, "Please sign in again.")
                     return@launch
                 }
-
-                val repo = firestoreRepository
-                if (repo == null) {
-                    auth.signOut()
-                    recordSignInAttempt(trimmedEmail, success = false)
-                    onComplete(false, "Account profile service is unavailable. Please try again later.")
-                    return@launch
-                }
-
-                val profileResult = repo.getUserProfile(firebaseUser.uid)
-                val profileError = profileResult.exceptionOrNull()
-                if (profileError != null) {
-                    auth.signOut()
-                    recordSignInAttempt(trimmedEmail, success = false)
-                    onComplete(false, "Unable to load your account profile: ${profileError.localizedMessage ?: "Please try again."}")
-                    return@launch
-                }
-                val profile = profileResult.getOrNull()
-                if (profile == null) {
-                    // New school owners have no role in the original school.
-                    if (role == UserRole.ADMIN && auth.currentUser?.uid == firebaseUser.uid) {
-                        recordSignInAttempt(trimmedEmail, success = true)
-                        enrollment.show()
-                        onComplete(true, "Open your school.")
-                        return@launch
-                    }
-                    auth.signOut()
-                    recordSignInAttempt(trimmedEmail, success = false)
-                    onComplete(false, "Your account profile is missing. Contact your school administrator.")
-                    return@launch
-                }
-
-                val firebaseRole = when (profile.role) {
-                    "PARENT" -> UserRole.PARENT
-                    "DRIVER" -> UserRole.DRIVER
-                    "ADMIN" -> UserRole.ADMIN
-                    else -> null
-                }
-                if (firebaseRole == null) {
-                    auth.signOut()
-                    recordSignInAttempt(trimmedEmail, success = false)
-                    onComplete(false, "Your account has an invalid role. Contact your school administrator.")
-                    return@launch
-                }
-                if (firebaseRole != role) {
-                    auth.signOut()
-                    val expectedPortal = when (firebaseRole) {
-                        UserRole.PARENT -> "Parent"
-                        UserRole.DRIVER -> "Driver"
-                        UserRole.ADMIN -> "School Administrator"
-                    }
-                    onComplete(false, "This account is registered as a $expectedPortal. Please use the correct login portal.")
-                    return@launch
-                }
-
-                val displayName = profile.displayName.ifBlank {
-                    firebaseUser.displayName?.takeIf { it.isNotBlank() }
-                        ?: trimmedEmail.substringBefore("@")
-                }
-                cacheFirebaseEmailUser(trimmedEmail, displayName, firebaseRole)
-                _currentUser.value = trimmedEmail
-                _currentRole.value = firebaseRole
-                _currentUserName.value = displayName
-                _currentUserPhone.value = profile.phone.orEmpty()
-                profile.notificationChannel?.let { raw ->
-                    runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
-                        _notificationDeliveryChannel.value = ch
-                    }
-                }
-                startFirestoreRealtimeSync(firebaseUser.uid, firebaseRole)
                 recordSignInAttempt(trimmedEmail, success = true)
-                onComplete(true, "Signed in successfully!")
+                val failure = finishSignIn(userSession, role)
+                onComplete(failure == null, failure ?: "Signed in successfully!")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 recordSignInAttempt(email.trim().lowercase(), success = false)
-                onComplete(false, authErrorMessage(e))
+                onComplete(false, signInError(e))
+            } finally {
+                _signingIn.value = false
             }
         }
     }
 
-    fun handleGoogleFirebaseUser(
-        firebaseUser: FirebaseUser,
-        selectedRole: UserRole,
-        isSignUpMode: Boolean,
-        automatic: Boolean = false,
-        onComplete: (Boolean, String) -> Unit = { _, _ -> }
-    ) {
+    fun handleGoogleFirebaseUser(user: FirebaseUser, onComplete: (Boolean, String) -> Unit) {
+        if (_signingIn.value) {
+            onComplete(false, "A sign-in is already in progress.")
+            return
+        }
+        _signingIn.value = true
+        _signInMessage.value = null
         viewModelScope.launch {
-            val email = firebaseUser.email?.trim()?.lowercase()
-            if (email.isNullOrBlank()) {
-                clearCredentials()
-                onComplete(false, "Google account did not return an email address.")
-                return@launch
-            }
-
-            val limitCheck = checkSignInRateLimit(email)
-            if (!limitCheck.first) {
-                clearCredentials()
-                onComplete(false, limitCheck.second)
-                return@launch
-            }
-
-            val repo = firestoreRepository
-            if (repo == null) {
-                clearCredentials()
-                onComplete(false, "Account profile service is unavailable. Please try again later.")
-                return@launch
-            }
-            val remoteProfile = repo.getUserProfile(firebaseUser.uid).getOrElse { failure ->
-                clearCredentials()
-                onComplete(false, (failure as? Exception)?.let { authErrorMessage(it) }
-                    ?: "Unable to load your account profile. Please try again.")
-                return@launch
-            }
-
-            if (remoteProfile != null) {
-                val effectiveRoleStr = remoteProfile.role
-                val registeredRole = when (effectiveRoleStr) {
-                    "PARENT" -> UserRole.PARENT
-                    "DRIVER" -> UserRole.DRIVER
-                    "ADMIN" -> UserRole.ADMIN
-                    else -> {
-                        clearCredentials()
-                        onComplete(false, "Your account has an invalid role. Contact your school administrator.")
-                        return@launch
-                    }
-                }
-                if (!automatic && registeredRole != selectedRole) {
-                    clearCredentials()
-                    val expectedPortal = when (registeredRole) {
-                        UserRole.PARENT -> "Parent"
-                        UserRole.DRIVER -> "Driver"
-                        UserRole.ADMIN -> "School Administrator"
-                    }
-                    onComplete(false, "This account is registered as a $expectedPortal. Please use the correct login portal.")
+            try {
+                val email = user.email.orEmpty().trim().lowercase()
+                val limit = checkSignInRateLimit(email)
+                if (!limit.first) {
+                    if (firebaseAuth?.currentUser?.uid == user.uid) firebaseAuth?.signOut()
+                    onComplete(false, limit.second)
                     return@launch
                 }
-                val resolvedName = remoteProfile.displayName.takeIf { it.isNotBlank() }
-                    ?: firebaseUser.displayName?.takeIf { it.isNotBlank() }
-                    ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
-
-                userDao?.insertUser(
-                    UserEntity(
-                        email = email,
-                        name = resolvedName,
-                        role = effectiveRoleStr,
-                        provider = "google",
-                        passwordHash = ""
-                    )
-                )
-
-                _currentUser.value = email
-                _currentRole.value = registeredRole
-                _currentUserName.value = resolvedName
-                _currentUserPhone.value = remoteProfile.phone.orEmpty()
-                remoteProfile.notificationChannel?.let { raw ->
-                    runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
-                        _notificationDeliveryChannel.value = ch
-                    }
-                }
-                startFirestoreRealtimeSync(firebaseUser.uid, registeredRole)
-                recordSignInAttempt(email, success = true)
-                onComplete(true, "Signed in with Google!")
-                return@launch
+                val failure = finishSignIn(user)
+                if (failure == null) recordSignInAttempt(email, success = true)
+                onComplete(failure == null, failure ?: "Signed in successfully!")
+            } finally {
+                _signingIn.value = false
             }
-
-            // A silent sign-in has no explicit portal or registration choice.
-            if (automatic) {
-                clearCredentials()
-                onComplete(false, "Choose your portal and sign in to continue.")
-                return@launch
-            }
-
-            // New Google user: allow verified Chief Admin email on Admin portal; otherwise restrict self-registration to Parent
-            val isVerifiedChiefAdmin = selectedRole == UserRole.ADMIN &&
-                email == CHIEF_ADMIN_EMAIL &&
-                firebaseUser.isEmailVerified
-
-            if (selectedRole != UserRole.PARENT && !isVerifiedChiefAdmin) {
-                clearCredentials()
-                onComplete(false, "Driver and School Administrator accounts must be provisioned by your school administrator.")
-                return@launch
-            }
-
-            val assignedRole = if (isVerifiedChiefAdmin) UserRole.ADMIN else UserRole.PARENT
-            val displayName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
-                ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
-
-            val createResult = repo.createUserProfile(
-                FirestoreUserProfile(
-                    id = firebaseUser.uid,
-                    userId = firebaseUser.uid,
-                    email = email,
-                    displayName = displayName,
-                    role = assignedRole.name
-                )
-            )
-            if (createResult.isFailure) {
-                clearCredentials()
-                val failure = createResult.exceptionOrNull() as? Exception
-                onComplete(
-                    false,
-                    failure?.let { authErrorMessage(it) }
-                        ?: "Could not save your cloud profile. Please try again."
-                )
-                return@launch
-            }
-
-            val newUser = UserEntity(
-                email = email,
-                name = displayName,
-                role = assignedRole.name,
-                provider = "google",
-                passwordHash = ""
-            )
-            userDao?.insertUser(newUser)
-
-            _currentUser.value = email
-            _currentRole.value = assignedRole
-            _currentUserName.value = displayName
-            startFirestoreRealtimeSync(firebaseUser.uid, assignedRole)
-            recordSignInAttempt(email, success = true)
-            onComplete(
-                true,
-                when {
-                    assignedRole == UserRole.ADMIN -> "Signed in as School Administrator!"
-                    isSignUpMode -> "Parent account created with Google!"
-                    else -> "Signed in with Google!"
-                }
-            )
         }
     }
 
@@ -3514,6 +3420,7 @@ class AppViewModel internal constructor(
                 .onEach { approved ->
                     if (!approved && activeFirestoreSyncKey == syncKey && firebaseAuth?.currentUser?.uid == uid) {
                         clearDemoData()
+                        _signInMessage.value = "School access changed. Ask your administrator to check your account."
                         signOut()
                     }
                 }
@@ -3980,42 +3887,21 @@ class AppViewModel internal constructor(
     private fun setupFirebaseAuthListener() {
         try {
             var restoredUid = firebaseAuth?.currentUser?.uid
+            _signingIn.value = restoredUid != null
             val listener = FirebaseAuth.AuthStateListener { auth ->
                 val fbUser = auth.currentUser
-                val restoring = restoredUid != null && restoredUid == fbUser?.uid
+                val previous = restoredUid
                 restoredUid = null
                 enrollment.bind(fbUser)
+                if (fbUser == null) _googleSetup.value = false
+                if (previous != null && previous != fbUser?.uid) _signingIn.value = false
                 if (fbUser != null) {
-                    val email = fbUser.email?.trim()?.lowercase()
-                    if (email != null) {
-                        viewModelScope.launch {
-                            val result = firestoreRepository?.getUserProfile(fbUser.uid)
-                            val remoteProfile = result?.getOrNull()
-                            if (restoring && result?.isSuccess == true && remoteProfile == null &&
-                                auth.currentUser?.uid == fbUser.uid && !enrollment.state.value.open) {
-                                enrollment.show()
-                            }
-                            if (remoteProfile != null && auth.currentUser?.uid == fbUser.uid) {
-                                val roleStr = remoteProfile.role
-                                val userRole = when (roleStr) {
-                                    "PARENT" -> UserRole.PARENT
-                                    "DRIVER" -> UserRole.DRIVER
-                                    "ADMIN" -> UserRole.ADMIN
-                                    else -> return@launch
-                                }
-                                if (_currentUser.value == null) {
-                                    _currentUser.value = email
-                                    _currentRole.value = userRole
-                                    _currentUserName.value = remoteProfile.displayName.ifBlank { "User" }
-                                    _currentUserPhone.value = remoteProfile.phone.orEmpty()
-                                    remoteProfile.notificationChannel?.let { raw ->
-                                        runCatching { NotificationDeliveryChannel.valueOf(raw) }.getOrNull()?.let { ch ->
-                                            _notificationDeliveryChannel.value = ch
-                                        }
-                                    }
-                                }
-                                startFirestoreRealtimeSync(fbUser.uid, userRole)
-                            }
+                    // Explicit login and account creation already own their navigation.
+                    if (previous == fbUser.uid) viewModelScope.launch {
+                        try {
+                            _signInMessage.value = finishSignIn(fbUser)
+                        } finally {
+                            _signingIn.value = false
                         }
                     }
                 } else {
