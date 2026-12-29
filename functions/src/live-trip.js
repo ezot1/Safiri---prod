@@ -67,19 +67,21 @@ function live(t,role,phone,now){
   const fix=source(t,now),fresh=!!fix&&now-fix.at<=FRESH;
   const eta=fresh?estimates(t,fix):new Map();
   const permitted=new Set(riders.map(s=>s.stop));
-  const stops=(t.route||[]).filter(p=>!parent||permitted.has(p.id)).map(p=>({
+  const stops=(t.route||[]).filter(p=>permitted.has(p.id)).map(p=>({
     id:p.id,name:p.name,lat:p.lat,lng:p.lng,minutes:eta.get(p.id)??null,visited:!!p.arrived
   }));
   const driver=t.fixes?.driver;
+  const canMessage=role!=="driver"||!!(fresh && driver?.bus===t.bus && now-driver.at<=FRESH &&
+    Number.isFinite(driver.speed) && driver.speed<0.5 && Number.isFinite(fix.speed) && fix.speed<0.5);
+  const alternative=(t.alternative||[]).filter(id=>remaining(t).some(p=>p.id===id));
   return {
     fix:fix?{lat:fix.lat,lng:fix.lng,at:fix.at,source:fix.source}:null,fresh,stops,
-    canMessage:role!=="driver"||!!(fresh && driver?.bus===t.bus && now-driver.at<=FRESH &&
-      driver.speed!==null && driver.speed<0.5 && fix.speed!==null && fix.speed<0.5),
+    canMessage,alternative:parent?[]:alternative,
     thresholds:parent?t.preferences?.[phone]||[10,5,0]:[],
     deviated:!!(fresh&&t.offRoute),
     diversion:t.diversion?{status:t.diversion.status,reason:parent?"":t.diversion.reason}:null,
     suggestion:!parent&&fresh?nearest(fix,remaining(t)):[],
-    messages:(t.chat||[]).filter(m=>!parent||m.guardian===phone)
+    messages:(canMessage?t.chat||[]:[]).filter(m=>!parent||m.guardian===phone)
       .filter(m=>role!=="driver" || m.student==="crew").map(({guardian,...m})=>m)
   };
 }
@@ -161,17 +163,27 @@ function interact(t,input,{phone,role},now){
     need(role!=="driver"||live(t,role,phone,now).canMessage,"Stop before reporting a diversion.");
     t.diversion={reason:input.reason.trim(),at:now,status:input.urgent===true?"immediate review":"requested"};
     events.push({type:"diversion_review",at:now,student:null,phones:[t.coordinator,t.headteacher]});
-  }else if(input.action==="approveRoute"){
-    need(["owner","coordinator"].includes(role),"Coordinator approval required.");
-    const ids=input.order;
+  }else if(["approveRoute","saveAlternative","useAlternative"].includes(input.action)){
+    const use=input.action==="useAlternative";
+    if(use){
+      need(["attendant","driver"].includes(role) && live(t,role,phone,now).canMessage,"Stop before switching routes.");
+    }else need(["owner","coordinator"].includes(role),"Coordinator approval required.");
+    const ids=use?live(t,role,phone,now).alternative:input.order;
+    if(use)need(Array.isArray(input.order)&&JSON.stringify(input.order)===JSON.stringify(ids),"Refresh the approved alternative.");
     const left=remaining(t);
     need(left.length && Array.isArray(ids)&&ids.length===left.length&&new Set(ids).size===left.length&&
       left.every(p=>ids.includes(p.id)),"Refresh the remaining stops.");
+    if(input.action==="saveAlternative"){
+      t.alternative=ids.slice();
+      return events;
+    }
+    t.alternative=[];
     t.route=[...t.route.filter(p=>!ids.includes(p.id)),...ids.map(id=>left.find(p=>p.id===id))];
-    t.diversion={reason:t.diversion?.reason||"Route adjustment",status:"approved",at:now};
+    t.diversion={reason:t.diversion?.reason||"Route adjustment",status:use?"approved alternative in use":"approved",at:now};
     const fix=source(t,now);
     t.anchor=fix?{lat:fix.lat,lng:fix.lng}:null;
     t.offRoute=false;
+    if(use)events.push({type:"diversion_review",at:now,student:null,phones:[t.coordinator,t.headteacher]});
     events.push({type:"route_approved",at:now,student:null,phones:[t.driverPhone,t.attendantPhone]});
   }else throw new SafetyError("Unknown trip action.");
   return events;

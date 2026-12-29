@@ -154,7 +154,7 @@ function handler(db,{auth,HttpsError,now=Date.now}){
         if(!alert.ack.includes(phone))alert.ack.push(phone);
       }else{
         try{
-          const messages=["message","approveRoute","divert","preferences"].includes(action)?
+          const messages=["message","approveRoute","saveAlternative","useAlternative","divert","preferences"].includes(action)?
             tracking.interact(t,input,{uid,role,phone},at):applyEvent(t,input,{uid,role,phone},at);
           t.alerts=activeAlerts(t);
           enqueue(tx,db,schoolId,t,messages);

@@ -137,6 +137,11 @@ internal fun LiveJourney(school:String,role:String,trip:DataRow,wall:Long,offlin
         return
     }
     if(crew){
+        val alternative=live["alternative"] as? List<*>
+        if(!alternative.isNullOrEmpty()){
+            Text("Approved alternative: "+alternative.joinToString(" → "){ id->stops.find{it["id"]==id}?.get("name").toString() })
+            OutlinedButton(enabled=!busy,onClick={post("useAlternative",mapOf("order" to alternative))}){Text("Use approved alternative")}
+        }
         var reason by remember{mutableStateOf("")}
         OutlinedTextField(reason,{reason=it.take(180)},label={Text("Diversion reason")})
         if(reason.trim().length>=2){

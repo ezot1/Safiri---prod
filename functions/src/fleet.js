@@ -157,14 +157,16 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       return {};
     }
     const trips = await read("trips");
-    if (["update","finish","verify","resolveSOS","replace","approveRoute"].includes(action)) {
+    if (["update","finish","verify","resolveSOS","replace","approveRoute","saveAlternative"].includes(action)) {
       const trip = find(trips,input.id);
       const ref = collection("trips").doc(trip.id);
-      if(action==="approveRoute"){
+      if(action==="approveRoute"||action==="saveAlternative"){
+        check(trip.state==="active","Trip is closed.");
         try{
           const events=tracking.interact(trip,input,{role:"owner"},now());
           enqueue(tx,db,uid,trip,events);
-          tx.update(ref,{route:trip.route,alerts:trip.alerts,diversion:trip.diversion,anchor:trip.anchor,offRoute:false});
+          if(action==="saveAlternative")tx.update(ref,{alternative:trip.alternative});
+          else tx.update(ref,{alternative:[],route:trip.route,alerts:trip.alerts,diversion:trip.diversion,anchor:trip.anchor,offRoute:false});
         }catch(e){if(e instanceof SafetyError)check(false,e.message);throw e;}
       } else if(action==="update"){
         check(!("aboard" in input) && Number.isInteger(input.delay) && input.delay>=0 && input.delay<=1440,
@@ -193,7 +195,8 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
           phones:[...new Set([trip.driverPhone,trip.attendantPhone,...trip.students.filter(x=>
             ["expected","aboard"].includes(x.state)).map(x=>x.guardian)])]}]);
         tx.update(ref,{replacement:trip.replacement||null,alerts:trip.alerts,sos:trip.sos,
-          bus:trip.bus,plate:trip.plate,capacity:trip.capacity});
+          bus:trip.bus,plate:trip.plate,capacity:trip.capacity,
+          ...(trip.aboard===0?{fixes:{},pace:null,anchor:null,offRoute:false,lastDeviation:null}:{})});
       } else {
         try {
           applyEvent(trip,input,{role:"owner",uid},now());

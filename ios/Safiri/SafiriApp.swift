@@ -120,6 +120,23 @@ final class Session: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? Auth.auth().signOut()
         verification="";roles=[];loggedIn=false;notice=""
     }
+    func schedule(_ input:[String:Any]?=nil) async -> Schedule? {
+        guard let school=selected,school.role=="parent" else {return nil}
+        let base=["schoolId":school.schoolId,"role":"parent"]
+        do {
+            if var fields=input {
+                fields["schoolId"]=school.schoolId
+                fields["role"]="parent"
+                _=try await request("schoolTrips",fields)
+                guard selected?.id==school.id else {return nil}
+                notice="Absence saved"
+                await fetch()
+            }
+            let data=try await request("schoolTrips",base.merging(["action":"schedule"]){_,new in new})
+            guard selected?.id==school.id else {return nil}
+            return try JSONDecoder().decode(Schedule.self,from:data)
+        } catch {notice="Check your dates and refresh notices before retrying.";return nil}
+    }
     func fetch() async {
         guard let school=selected else { return }
         do {
@@ -128,7 +145,10 @@ final class Session: NSObject, ObservableObject, CLLocationManagerDelegate {
             let data=try await request("schoolTrips",payload)
             guard selected?.id==school.id else {return}
             let current=try JSONDecoder().decode(Feed.self,from:data).trips
-            if let sharing, !current.contains(where:{$0.id==sharing}) { stop() }
+            if let sharing {
+                let old=trips.first(where:{$0.id==sharing})
+                if !current.contains(where:{$0.id==sharing && $0.bus==old?.bus}) {stop()}
+            }
             trips=current
             if notice.hasPrefix("Offline") { notice="" }
         } catch {
@@ -195,6 +215,7 @@ struct SafiriApp:App {
                         if let school=session.selected {
                             Button(school.school+" • "+school.role){session.choose(nil)}
                             if session.trips.isEmpty { Text("No active trips") }
+                            if school.role=="parent" { Absences(session:session).id(school.id) }
                             ForEach(session.trips) { trip in Journey(session:session,trip:trip) }
                         } else {
                             ForEach(session.roles) { school in

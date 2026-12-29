@@ -48,7 +48,7 @@ function liveCards(d){
       '<div class="split"><div>'+stopsMap(points)+'</div><div class="stack"><div class="estimates">'+
       (fresh?table(["Stop","Arrival"],stops.map(s=>[s.name,s.visited?"Arrived":s.minutes==null?"—":s.minutes+" min"])):"<p>Check the last fix and contact the crew.</p>")+
       (fresh && suggestion.length?'<p>Nearest-stop suggestion · '+esc(suggestion.map(idToName).join(" → "))+"</p>"+
-      button("Approve suggested order","approveRoute",t.id):"")+"</div>"+
+      button("Approve suggested order","approveRoute",t.id)+button("Save as approved alternative","saveAlternative",t.id):"")+"</div>"+
       (tracking.messages.length?'<details><summary>Trip messages</summary>'+table(["From","Message"],tracking.messages.map(m=>[m.role,m.en]))+"</details>":"")+
       '</div></div></div>');
   }).join("");
@@ -266,7 +266,7 @@ export function mount(api,{columns,template,parseFile}){
     if(!target)return;
     const {action,id}=target.dataset;
     run(async()=>{
-      if(action==="approveRoute"){
+      if(action==="approveRoute"||action==="saveAlternative"){
         const order=data.trips.find(t=>t.id===id).tracking.suggestion;
         if(confirm("Approve this stop order after checking road access and safety?"))await commit({action,id,order});
         return;

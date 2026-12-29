@@ -82,3 +82,23 @@ test("weekly absence removes only matching trips and cannot erase boarding",()=>
   t.students[0].state="expected";assert.ok(apply(t,a));
   assert.equal(parent(t),null);
 });
+test("crew can switch only to the approved remaining stops, once",()=>{
+  const t=trip(), order=["B","A"], crew={role:"attendant"}, request={action:"useAlternative",order};
+  assert.throws(()=>interact(t,{action:"saveAlternative",order},crew,1));
+  interact(t,{action:"saveAlternative",order},{role:"owner"},2);
+  assert.equal(t.route[0].id,"A");
+  assert.throws(()=>interact(t,{...request,order:["A","B"]},crew,3));
+  assert.throws(()=>interact(t,request,{role:"driver"},4));
+  assert.equal(interact(t,request,crew,5)[0].phones[0],"c");
+  assert.equal(t.route[0].id,"B");
+  assert.throws(()=>interact(t,request,crew,6));
+});
+test("drivers cannot read crew messages in motion or on stale GPS",()=>{
+  const t=trip();
+  push(t,10000,-0.1,"driver",0);
+  interact(t,{action:"message",phrase:"ready"},{role:"driver"},11000);
+  assert.equal(live(t,"driver","d",11000).messages.length,1);
+  assert.equal(live(t,"driver","d",60000).messages.length,0);
+  push(t,70000,-0.09,"driver",5);
+  assert.equal(live(t,"driver","d",71000).messages.length,0);
+});

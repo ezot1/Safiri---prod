@@ -35,8 +35,9 @@ struct Journey:View {
                     TextField("Alert minutes, 0 for arrival",text:$levels)
                         .onAppear{levels=live.thresholds.map{String($0)}.joined(separator:",")}
                     Button("Save trip alerts"){
-                        let values=levels.split(separator:",").compactMap{Int($0.trimmingCharacters(in:.whitespaces))}
-                        guard !values.isEmpty,values.count<=5,values.allSatisfy({(0...60).contains($0)}) else {
+                        let parts=levels.split(separator:",")
+                        let values=parts.compactMap{Int($0.trimmingCharacters(in:.whitespaces))}
+                        guard values.count==parts.count,values.count<=5,values.allSatisfy({(0...60).contains($0)}) else {
                             session.notice="Use up to five times between 0 and 60.";return
                         }
                         Task{await session.post(trip,"preferences",["levels":values])}
@@ -45,7 +46,7 @@ struct Journey:View {
                     if session.sharing==trip.id { Button("Stop GPS sharing"){session.stop()} }
                     else { Button("Share location during this trip"){session.share(trip)} }
                 }
-                if live.canMessage {
+                if live.canMessage && session.selected?.role != "driver" {
                     ForEach(live.messages.indices,id:\.self){ i in
                         let line=live.messages[i]
                         Text(line.role+" • "+(session.sw ? line.sw:line.en))
