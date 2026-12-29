@@ -79,36 +79,31 @@ internal class SchoolEnrollment(
         current = current.copy(open = false, notice = "")
     }
 
-    fun authenticate(address: String, password: String, create: Boolean) {
+    fun createAccount(address: String, password: String) {
         if (current.busy || current.uid != null) return
         val email = address.trim().lowercase()
         val service = auth()
         if (service == null || !Patterns.EMAIL_ADDRESS.matcher(email).matches() ||
-            email.length > 254 || password.isEmpty() || (create && password.length < 8)) {
-            current = current.copy(notice = when {
-                service == null -> "Account service unavailable."
-                create -> "Use a valid email and at least 8 password characters."
-                else -> "Enter your email and password."
-            })
+            email.length > 254 || password.length < 8) {
+            current = current.copy(notice = if (service == null) "Account service unavailable."
+                else "Use a valid email and at least 8 password characters.")
             return
         }
         signingIn = true
         current = current.copy(busy = true, notice = "")
         scope.launch {
             try {
-                val result = if (create) service.createUserWithEmailAndPassword(email, password).await()
-                    else service.signInWithEmailAndPassword(email, password).await()
+                val result = service.createUserWithEmailAndPassword(email, password).await()
                 val user = checkNotNull(result.user)
                 if (user.uid != service.currentUser?.uid) return@launch
                 bind(user)
                 current = current.copy(busy = false)
-                if (create) sendVerification(user) else refresh()
+                sendVerification(user)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 current = current.copy(busy = false, notice = problem(e,
-                    if (create) "Could not create your account. Check your email and password."
-                    else "Could not sign in. Check your email and password."))
+                    "Could not create your account. Check your email and password."))
             } finally {
                 signingIn = false
             }

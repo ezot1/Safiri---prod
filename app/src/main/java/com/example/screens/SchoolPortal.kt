@@ -13,7 +13,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.models.UserRole
 import com.example.ui.theme.*
 import com.example.viewmodel.EnrollmentState
 import com.example.viewmodel.SchoolDetails
@@ -83,7 +82,6 @@ internal fun SchoolPortal(
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (state.notice.isNotBlank()) Text(state.notice, color = TextPrimaryColor)
             if (state.uid == null) {
-                var create by rememberSaveable { mutableStateOf(true) }
                 var email by rememberSaveable { mutableStateOf("") }
                 var password by remember { mutableStateOf("") }
                 Text("Use the same email if you already submitted a school request. Each verified account can open one private school.")
@@ -91,17 +89,16 @@ internal fun SchoolPortal(
                     label = { Text("Email address") }, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                 OutlinedTextField(password, { password = it }, singleLine = true, enabled = !state.busy,
-                    label = { Text(if (create) "Password (8+ characters)" else "Password") },
+                    label = { Text("Password (8+ characters)") },
                     modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                Button(enabled = !state.busy, onClick = { enrollment.authenticate(email, password, create) },
+                Button(enabled = !state.busy, onClick = { enrollment.createAccount(email, password) },
                     modifier = Modifier.fillMaxWidth().testTag("school_auth")) {
-                    Text(if (create) "Create account & send link" else "Sign in")
+                    Text("Create account & send link")
                 }
-                TextButton(onClick = { create = !create }, enabled = !state.busy) {
-                    Text(if (create) "Already have an account? Sign in" else "Create a new account", color = AccentBlue)
+                TextButton(onClick = enrollment::hide, enabled = !state.busy) {
+                    Text("Already have an account? Sign in", color = AccentBlue)
                 }
-                if (!create) LoginHelp(UserRole.PARENT, email)
             } else {
                 Text(state.email, color = TextSecondaryColor)
                 if (!state.verified) {

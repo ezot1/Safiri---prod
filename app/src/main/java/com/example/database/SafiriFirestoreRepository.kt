@@ -64,6 +64,15 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // Do not open a staff dashboard until its current permission is confirmed.
+    suspend fun staffApproved(uid: String, driver: Boolean): Boolean {
+        val record = db.collection(if (driver) COLLECTION_DRIVERS else "admins").document(uid)
+            .get(com.google.firebase.firestore.Source.SERVER).awaitResult()
+        return if (driver) record.getBoolean("active") == true &&
+            record.getString("busPlate").orEmpty().length in 2..24
+        else record.exists()
+    }
+
     // Watch the authority document itself. A profile can stay unchanged
     // when a school suspends a driver or removes an administrator.
     fun observeAdminApproval(uid: String): Flow<Boolean> =
