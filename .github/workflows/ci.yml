@@ -69,3 +69,22 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts
       - run: npx -y firebase-tools@16.0.1 emulators:exec --project demo-no-project --only firestore "node --test firestore.test.js"
+
+  fleet-web:
+    name: Build and test the school dashboard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: fleet-web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
