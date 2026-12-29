@@ -1,14 +1,31 @@
 name: Safiri iOS Simulator
 on:
   workflow_dispatch:
-  push:
-    branches: [build/ios-simulator]
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-simulator.yml'
+
 permissions:
   contents: read
 concurrency:
   group: ios-simulator-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  swift-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse all Swift sources and property lists
+        run: |
+          swiftc -frontend -parse ios/Safiri/*.swift
+          python3 - <<'PYTHON'
+          import plistlib, pathlib
+          for name in ['Info.plist', 'Safiri.entitlements']:
+              plistlib.loads((pathlib.Path('ios/Safiri') / name).read_bytes())
+          PYTHON
   simulator:
     runs-on: macos-15-intel
     timeout-minutes: 35
