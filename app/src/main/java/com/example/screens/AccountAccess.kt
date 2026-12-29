@@ -57,16 +57,21 @@ private fun sendSetupLink(address: String, callback: (Boolean) -> Unit) {
 }
 
 @Composable
+internal fun StaffActivation(role: UserRole, email: String) {
+    var show by remember(role) { mutableStateOf(false) }
+    Text(if (role == UserRole.DRIVER) "Use the email your school invited to set your driver password."
+         else "Already invited by a school? Set your administrator password.", color = TextSecondaryColor)
+    OutlinedButton(onClick = { show = true },
+        modifier = Modifier.fillMaxWidth().testTag("activate_account")) {
+        Text(AccessAction.ACTIVATE.label, color = AccentBlue)
+    }
+    if (show) AccessDialog(AccessAction.ACTIVATE, email) { show = false }
+}
+
+@Composable
 internal fun LoginHelp(role: UserRole, email: String) {
     var active by remember(role) { mutableStateOf<AccessAction?>(null) }
-    if (role != UserRole.PARENT) {
-        Text(if (role == UserRole.DRIVER) "Use the email your school invited."
-             else "Use your approved school email.", color = TextSecondaryColor)
-        OutlinedButton(onClick = { active = AccessAction.ACTIVATE },
-            modifier = Modifier.fillMaxWidth().testTag("activate_account")) {
-            Text(AccessAction.ACTIVATE.label, color = AccentBlue)
-        }
-    }
+    if (role != UserRole.PARENT) StaffActivation(role, email)
     TextButton(onClick = { active = AccessAction.RESET },
         modifier = Modifier.fillMaxWidth().testTag("forgot_password")) {
         Text("Forgot Password?", color = AccentBlue)

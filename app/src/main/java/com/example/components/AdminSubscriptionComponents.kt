@@ -195,6 +195,11 @@ fun AppSubscriptionInactiveScreen(
                 )
             }
 
+            if (!BuildConfig.DEBUG) {
+                TextButton(onClick = viewModel::signOut, modifier = Modifier.testTag("inactive_sign_out_btn")) {
+                    Text("Sign out", color = AccentBlue)
+                }
+            }
             if (BuildConfig.DEBUG) {
                 Spacer(modifier = Modifier.height(12.dp))
 
