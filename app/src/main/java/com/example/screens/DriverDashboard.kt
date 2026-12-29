@@ -828,6 +828,29 @@ fun DriverBoardingTab(viewModel: AppViewModel) {
                 }
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            com.example.components.TripResetCard(
+                title = "Reset Bus for Next Trip",
+                subtitle = if (effectiveBusPlate.isNotBlank()) {
+                    "Clear boarding statuses on Bus $effectiveBusPlate"
+                } else {
+                    "Assign a bus to reset its roster"
+                },
+                allowIncludeAbsent = false,
+                resetCountProvider = { _ ->
+                    com.example.models.TripResetPolicy.eligibleStudents(
+                        students = students,
+                        role = com.example.models.UserRole.DRIVER,
+                        driverBusPlate = effectiveBusPlate,
+                        includeAbsent = false
+                    ).size
+                },
+                onConfirmReset = { session, _, onDone ->
+                    viewModel.resetRosterForTrip(session, includeAbsent = false, onComplete = onDone)
+                }
+            )
+
             Spacer(modifier = Modifier.height(16.dp))
 
             // Reveal Next Stop card when complete

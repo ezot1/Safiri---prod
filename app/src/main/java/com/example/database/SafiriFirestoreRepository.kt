@@ -507,6 +507,34 @@ class SafiriFirestoreRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun resetStudentsForTrip(
+        studentIds: List<String>,
+        isAdmin: Boolean
+    ): Result<Int> {
+        if (studentIds.isEmpty()) return Result.success(0)
+        return try {
+            val fields = com.example.models.TripResetPolicy.buildResetFields(
+                isAdmin = isAdmin,
+                serverTimestampValue = FieldValue.serverTimestamp()
+            )
+            var updated = 0
+            studentIds.distinct().chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    batch.update(db.collection(COLLECTION_STUDENTS).document(id), fields)
+                }
+                batch.commit().awaitResult()
+                updated += chunk.size
+            }
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, COLLECTION_STUDENTS)
+            Result.failure(e)
+        }
+    }
+
     // --- INTERPORTAL MESSAGES ---
 
     fun observeMessagesForSender(senderUid: String): Flow<List<FirestoreInterportalMessage>> =

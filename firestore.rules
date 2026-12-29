@@ -227,18 +227,121 @@ service cloud.firestore {
       function ownsSchool() {
         return verifiedAccount() && request.auth.uid == uid;
       }
+      function validJoinCode(code) {
+        return code is string && code.matches('^[A-Z0-9]{6,8}$');
+      }
       function validDetails() {
-        return incoming().keys().hasOnly(['ownerUid', 'name', 'administrator', 'createdAt']) &&
+        return incoming().keys().hasOnly(['ownerUid', 'name', 'administrator', 'joinCode', 'createdAt', 'updatedAt']) &&
                incoming().ownerUid == uid &&
                isNonEmptyString(incoming().name, 2, 120) &&
                incoming().name.matches('.*[^\\s].*') &&
                isNonEmptyString(incoming().administrator, 2, 100) &&
-               incoming().administrator.matches('.*[^\\s].*');
+               incoming().administrator.matches('.*[^\\s].*') &&
+               (!('joinCode' in incoming()) || validJoinCode(incoming().joinCode)) &&
+               (!('updatedAt' in incoming()) || isValidTimestamp(incoming().updatedAt));
       }
       allow get: if ownsSchool();
       allow create: if ownsSchool() && validDetails() && incoming().createdAt == request.time;
       allow update: if ownsSchool() && validDetails() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'administrator']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'administrator', 'joinCode', 'updatedAt']);
+
+      match /buses/{busId} {
+        function validBus() {
+          return incoming().keys().hasAll(['plate', 'capacity', 'active', 'updatedAt']) &&
+                 incoming().keys().hasOnly(['plate', 'capacity', 'active', 'createdAt', 'updatedAt']) &&
+                 isNonEmptyString(incoming().plate, 2, 24) &&
+                 incoming().capacity is int && incoming().capacity >= 1 && incoming().capacity <= 120 &&
+                 incoming().active is bool &&
+                 isValidTimestamp(incoming().updatedAt) &&
+                 (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
+        }
+        allow get, list: if ownsSchool();
+        allow create, update: if ownsSchool() && isValidId(busId) && validBus();
+        allow delete: if ownsSchool() && isValidId(busId);
+      }
+
+      match /drivers/{driverId} {
+        function validSchoolDriver() {
+          return incoming().keys().hasAll(['name', 'email', 'busPlate', 'active', 'updatedAt']) &&
+                 incoming().keys().hasOnly(['name', 'email', 'busPlate', 'active', 'createdAt', 'updatedAt']) &&
+                 isNonEmptyString(incoming().name, 2, 100) &&
+                 isNonEmptyString(incoming().email, 3, 160) &&
+                 (incoming().busPlate == '' || isNonEmptyString(incoming().busPlate, 2, 24)) &&
+                 incoming().active is bool &&
+                 isValidTimestamp(incoming().updatedAt) &&
+                 (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
+        }
+        allow get, list: if ownsSchool();
+        allow create, update: if ownsSchool() && isValidId(driverId) && validSchoolDriver();
+        allow delete: if ownsSchool() && isValidId(driverId);
+      }
+
+      match /stops/{stopId} {
+        function isMember() {
+          return isSignedIn() && exists(/databases/$(database)/documents/schools/$(uid)/members/$(request.auth.uid));
+        }
+        function validStop() {
+          return incoming().keys().hasAll(['name', 'busPlate', 'order', 'updatedAt']) &&
+                 incoming().keys().hasOnly(['name', 'busPlate', 'order', 'lat', 'lng', 'createdAt', 'updatedAt']) &&
+                 isNonEmptyString(incoming().name, 2, 120) &&
+                 (incoming().busPlate == '' || isNonEmptyString(incoming().busPlate, 2, 24)) &&
+                 incoming().order is int && incoming().order >= 0 && incoming().order <= 200 &&
+                 (!('lat' in incoming()) || ((incoming().lat is int || incoming().lat is float) && incoming().lat >= -90 && incoming().lat <= 90)) &&
+                 (!('lng' in incoming()) || ((incoming().lng is int || incoming().lng is float) && incoming().lng >= -180 && incoming().lng <= 180)) &&
+                 isValidTimestamp(incoming().updatedAt) &&
+                 (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt));
+        }
+        allow get, list: if ownsSchool() || isMember();
+        allow create, update: if ownsSchool() && isValidId(stopId) && validStop();
+        allow delete: if ownsSchool() && isValidId(stopId);
+      }
+
+      match /members/{memberUid} {
+        function validMember() {
+          return incoming().keys().hasAll(['uid', 'parentName', 'email', 'studentName', 'studentGrade', 'stopName', 'schoolCode', 'updatedAt']) &&
+                 incoming().keys().hasOnly(['uid', 'parentName', 'email', 'studentName', 'studentGrade', 'stopName', 'schoolCode', 'createdAt', 'updatedAt']) &&
+                 incoming().uid == request.auth.uid &&
+                 isNonEmptyString(incoming().parentName, 1, 100) &&
+                 isNonEmptyString(incoming().email, 3, 160) &&
+                 isNonEmptyString(incoming().studentName, 1, 100) &&
+                 incoming().studentGrade is string && incoming().studentGrade.size() <= 40 &&
+                 incoming().stopName is string && incoming().stopName.size() <= 120 &&
+                 validJoinCode(incoming().schoolCode) &&
+                 isValidTimestamp(incoming().updatedAt) &&
+                 (!('createdAt' in incoming()) || isValidTimestamp(incoming().createdAt)) &&
+                 exists(/databases/$(database)/documents/schools/$(uid)) &&
+                 get(/databases/$(database)/documents/schools/$(uid)).data.joinCode == incoming().schoolCode;
+        }
+        allow get: if ownsSchool() || (isSignedIn() && request.auth.uid == memberUid);
+        allow list: if ownsSchool();
+        allow create, update: if isSignedIn() && request.auth.uid == memberUid && validMember();
+        allow delete: if ownsSchool() || (isSignedIn() && request.auth.uid == memberUid);
+      }
+    }
+
+    // Minimal non-PII lookup table allowing signed-in parents to resolve a
+    // school join code without listing all schools or exposing owner data.
+    match /school_codes/{code} {
+      function validCode() {
+        return code is string && code.matches('^[A-Z0-9]{6,8}$');
+      }
+      allow get: if isSignedIn() && validCode();
+      allow list: if false;
+      allow create: if verifiedAccount() && validCode() &&
+                       incoming().keys().hasAll(['schoolUid', 'schoolName', 'active', 'createdAt']) &&
+                       incoming().keys().hasOnly(['schoolUid', 'schoolName', 'active', 'createdAt']) &&
+                       incoming().schoolUid == request.auth.uid &&
+                       isNonEmptyString(incoming().schoolName, 2, 120) &&
+                       incoming().active is bool &&
+                       incoming().createdAt == request.time;
+      allow update: if verifiedAccount() && validCode() &&
+                       existing().schoolUid == request.auth.uid &&
+                       incoming().schoolUid == request.auth.uid &&
+                       incoming().keys().hasOnly(['schoolUid', 'schoolName', 'active', 'createdAt']) &&
+                       isNonEmptyString(incoming().schoolName, 2, 120) &&
+                       incoming().active is bool &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if verifiedAccount() && validCode() && existing().schoolUid == request.auth.uid;
     }
 
     // Let the verified recipient take up a pending request from older builds.

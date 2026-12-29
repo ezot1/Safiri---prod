@@ -250,8 +250,24 @@ fun ParentHomeTab(viewModel: AppViewModel) {
     val currentUserName by viewModel.currentUserName.collectAsState()
 
     val fleet by viewModel.adminFleetBuses.collectAsState()
+    val nearbyStations by viewModel.nearbyStations.collectAsState()
     val hasLiveRouteData = currentChild != null && stops.isNotEmpty()
     val assignedBusPlate = currentChild?.assignedBusPlate.orEmpty()
+    val trackedStopPoints = remember(nearbyStations, assignedBusPlate) {
+        nearbyStations.mapIndexed { idx, st ->
+            com.example.models.RouteStopPoint(
+                name = st.name,
+                lat = st.latitude,
+                lng = st.longitude,
+                busPlate = assignedBusPlate,
+                order = idx + 1
+            )
+        }
+    }
+    val parentTargetStop = remember(trackedStopPoints, currentChild?.pickupStop) {
+        val pickup = currentChild?.pickupStop.orEmpty()
+        trackedStopPoints.firstOrNull { pickup.isNotBlank() && it.name.equals(pickup, ignoreCase = true) }
+    }
 
     val mapsApiKey by viewModel.mapsApiKey.collectAsState()
 
@@ -263,8 +279,12 @@ fun ParentHomeTab(viewModel: AppViewModel) {
             .verticalScroll(parentScrollState)
     ) {
         if (!com.example.BuildConfig.DEBUG && assignedBusPlate.isNotBlank()) {
-            com.example.components.TripLocation(fleet.filter { it.plate == assignedBusPlate },
-                Modifier.fillMaxWidth().padding(16.dp))
+            com.example.components.TripLocation(
+                buses = fleet.filter { it.plate == assignedBusPlate },
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                stops = trackedStopPoints,
+                targetStop = parentTargetStop
+            )
         } else if (hasLiveRouteData && com.example.BuildConfig.DEBUG) {
             MapHero(
                 progressPct = progress,
@@ -1519,7 +1539,10 @@ fun ParentChildrenSyncCard(viewModel: AppViewModel) {
     var showNoteDialogForStudent by remember { mutableStateOf<Student?>(null) }
     var noteInput by remember { mutableStateOf("") }
 
+    val context = LocalContext.current
     var showLinkChildDialog by remember { mutableStateOf(false) }
+    var showJoinSchoolDialog by remember { mutableStateOf(false) }
+    var joinedSchoolNotice by remember { mutableStateOf("") }
 
     SafiriCard(testTag = "parent_children_card") {
         Row(
@@ -1547,13 +1570,13 @@ fun ParentChildrenSyncCard(viewModel: AppViewModel) {
                 Button(
                     onClick = { showLinkChildDialog = true },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("link_child_button"),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Link", modifier = Modifier.size(12.dp))
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text("Link Child", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Filled.Add, contentDescription = "Link", modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Link Child", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1833,6 +1856,35 @@ fun ParentChildrenSyncCard(viewModel: AppViewModel) {
                 }
             },
             containerColor = SurfaceColor
+        )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+    OutlinedButton(
+        onClick = { showJoinSchoolDialog = true },
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("open_join_school_button"),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Text("Join a school with code", color = AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+    if (joinedSchoolNotice.isNotBlank()) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(joinedSchoolNotice, color = GreenAccent, fontSize = 11.sp)
+    }
+
+    if (showJoinSchoolDialog) {
+        JoinSchoolDialog(
+            parentName = currentUserName,
+            parentEmail = currentUserEmail.orEmpty(),
+            onDismiss = { showJoinSchoolDialog = false },
+            onJoined = { info, studentName, _, _ ->
+                showJoinSchoolDialog = false
+                joinedSchoolNotice = "Joined ${info.schoolName} for $studentName."
+                Toast.makeText(context, "Joined ${info.schoolName}!", Toast.LENGTH_SHORT).show()
+            }
         )
     }
 }

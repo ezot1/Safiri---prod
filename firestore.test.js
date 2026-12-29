@@ -1181,3 +1181,73 @@ test("only a verified recipient can convert a pending application, atomically an
   await assertSucceeds(batchFor(user, {status:"registered"}));
   require("node:assert/strict").equal((await query(user).limit(1).get()).size, 0);
 });
+
+test("school owners manage isolated buses, drivers, and stops; parents join strictly via matching join code", async () => {
+  const owner = newSchoolUser("schoolA");
+  const otherOwner = newSchoolUser("schoolB");
+  const parent = newSchoolUser("parentA");
+  const code = "SAF123";
+  await assertSucceeds(owner.doc("schools/schoolA").set({
+    ownerUid: "schoolA", name: "Sunrise Academy", administrator: "Principal A",
+    joinCode: code, createdAt: timestamp(),
+  }));
+  await assertSucceeds(otherOwner.doc("schools/schoolB").set(schoolData("schoolB")));
+
+  // School code registry: create by owner, get by signed-in parent, no list, no spoof
+  await assertFails(otherOwner.doc("school_codes/" + code).set({
+    schoolUid: "schoolA", schoolName: "Spoof", active: true, createdAt: timestamp(),
+  }));
+  await assertSucceeds(owner.doc("school_codes/" + code).set({
+    schoolUid: "schoolA", schoolName: "Sunrise Academy", active: true, createdAt: timestamp(),
+  }));
+  await assertSucceeds(parent.doc("school_codes/" + code).get());
+  await assertFails(parent.collection("school_codes").get());
+  await assertFails(otherOwner.doc("school_codes/" + code).delete());
+
+  // Isolated buses, drivers, stops
+  await assertSucceeds(owner.doc("schools/schoolA/buses/bus1").set({
+    plate: "KDG 101A", capacity: 32, active: true, createdAt: timestamp(), updatedAt: timestamp(),
+  }));
+  await assertFails(otherOwner.doc("schools/schoolA/buses/bus1").get());
+  await assertFails(parent.doc("schools/schoolA/buses/bus1").get());
+
+  await assertSucceeds(owner.doc("schools/schoolA/drivers/drv1").set({
+    name: "Grace Wanjiku", email: "grace@sunrise.ke", busPlate: "KDG 101A",
+    active: true, createdAt: timestamp(), updatedAt: timestamp(),
+  }));
+  await assertFails(otherOwner.doc("schools/schoolA/drivers/drv1").get());
+  await assertFails(parent.doc("schools/schoolA/drivers/drv1").get());
+
+  await assertSucceeds(owner.doc("schools/schoolA/stops/stop1").set({
+    name: "Westlands Stage", busPlate: "KDG 101A", order: 1,
+    lat: -1.267, lng: 36.811, createdAt: timestamp(), updatedAt: timestamp(),
+  }));
+  await assertFails(parent.doc("schools/schoolA/stops/stop1").get());
+
+  // Parent cannot join with wrong school code or spoof another UID
+  await assertFails(parent.doc("schools/schoolA/members/parentA").set({
+    uid: "parentA", parentName: "Parent A", email: "parenta@example.org",
+    studentName: "Liam", studentGrade: "Grade 4", stopName: "Westlands Stage",
+    schoolCode: "BAD999", createdAt: timestamp(), updatedAt: timestamp(),
+  }));
+  await assertFails(parent.doc("schools/schoolA/members/other").set({
+    uid: "other", parentName: "Parent A", email: "parenta@example.org",
+    studentName: "Liam", studentGrade: "Grade 4", stopName: "Westlands Stage",
+    schoolCode: code, createdAt: timestamp(), updatedAt: timestamp(),
+  }));
+  await assertSucceeds(parent.doc("schools/schoolA/members/parentA").set({
+    uid: "parentA", parentName: "Parent A", email: "parenta@example.org",
+    studentName: "Liam", studentGrade: "Grade 4", stopName: "Westlands Stage",
+    schoolCode: code, createdAt: timestamp(), updatedAt: timestamp(),
+  }));
+  // Once joined, parent can read school stops (not drivers/buses or other members)
+  await assertSucceeds(parent.doc("schools/schoolA/stops/stop1").get());
+  await assertFails(parent.collection("schools/schoolA/members").get());
+  await assertFails(parent.doc("schools/schoolA/buses/bus1").get());
+  // Owner can list members and remove enrollment
+  await assertSucceeds(owner.collection("schools/schoolA/members").get());
+  await assertSucceeds(owner.doc("schools/schoolA/members/parentA").delete());
+  // Never grants root admin access
+  await assertFails(owner.collection("students").get());
+});
+

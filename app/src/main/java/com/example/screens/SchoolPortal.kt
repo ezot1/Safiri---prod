@@ -107,6 +107,13 @@ internal fun SchoolPortal(
                     key(state.uid, state.school, state.application) {
                         SchoolForm(state, enrollment::save)
                     }
+                    if (state.school != null) {
+                        HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 8.dp))
+                        SchoolWorkspaceSection(
+                            schoolUid = state.uid,
+                            schoolName = state.school.name
+                        )
+                    }
                 }
                 if (state.verified && !state.busy) {
                     TextButton(onClick = enrollment::refresh) { Text("Refresh", color = AccentBlue) }

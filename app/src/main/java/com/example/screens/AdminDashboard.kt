@@ -356,6 +356,27 @@ fun AdminFleetTab(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        // Daily Morning / Afternoon Trip Reset
+        val allStudents by viewModel.students.collectAsState()
+        com.example.components.TripResetCard(
+            title = "Daily Trip Roster Reset",
+            subtitle = "Reset all buses back to Waiting at Stop for the next run",
+            allowIncludeAbsent = true,
+            resetCountProvider = { includeAbsent ->
+                com.example.models.TripResetPolicy.eligibleStudents(
+                    students = allStudents,
+                    role = com.example.models.UserRole.ADMIN,
+                    driverBusPlate = "",
+                    includeAbsent = includeAbsent
+                ).size
+            },
+            onConfirmReset = { session, includeAbsent, onDone ->
+                viewModel.resetRosterForTrip(session, includeAbsent, onDone)
+            }
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         // Interconnected Students Roster
         AdminStudentInterconnectionCard(viewModel)
 

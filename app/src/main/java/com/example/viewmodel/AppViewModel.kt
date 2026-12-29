@@ -2114,6 +2114,83 @@ class AppViewModel internal constructor(
         }
     }
 
+    fun resetRosterForTrip(
+        session: com.example.models.TripSession,
+        includeAbsent: Boolean = false,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val role = _currentRole.value
+        if (role == null || role == UserRole.PARENT) {
+            onComplete(false, "Only admins and drivers can reset the trip roster.")
+            return
+        }
+        val busPlate = _driverAssignedBusPlate.value
+        val targets = com.example.models.TripResetPolicy.eligibleStudents(
+            students = _students.value,
+            role = role,
+            driverBusPlate = busPlate,
+            includeAbsent = includeAbsent
+        )
+        val scopeLabel = if (role == UserRole.DRIVER && busPlate.isNotBlank()) "Bus $busPlate" else "fleet roster"
+        if (targets.isEmpty()) {
+            onComplete(true, session.summaryMessage(0, scopeLabel))
+            return
+        }
+        val uid = firebaseAuth?.currentUser?.uid
+        val repo = firestoreRepository
+        if (uid == null || repo == null) {
+            if (BuildConfig.DEBUG) {
+                val targetIds = targets.map { it.id }.toSet()
+                _students.value = _students.value.map { st ->
+                    if (st.id in targetIds) {
+                        st.copy(
+                            status = StudentStatus.NOT_BOARDED,
+                            boarded = false,
+                            boardedTime = "",
+                            absentReason = if (role == UserRole.ADMIN) "" else st.absentReason
+                        )
+                    } else st
+                }
+                _boardedCount.value = _students.value.count { it.status == StudentStatus.BOARDED }
+                onComplete(true, session.summaryMessage(targets.size, scopeLabel))
+            } else {
+                onComplete(false, "Sign in again before resetting the roster.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val result = repo.resetStudentsForTrip(
+                studentIds = targets.map { it.id },
+                isAdmin = (role == UserRole.ADMIN)
+            )
+            if (firebaseAuth?.currentUser?.uid != uid || _currentRole.value != role) return@launch
+            result.onSuccess { count ->
+                val targetIds = targets.map { it.id }.toSet()
+                _students.value = _students.value.map { st ->
+                    if (st.id in targetIds) {
+                        st.copy(
+                            status = StudentStatus.NOT_BOARDED,
+                            boarded = false,
+                            boardedTime = "",
+                            absentReason = if (role == UserRole.ADMIN) "" else st.absentReason
+                        )
+                    } else st
+                }
+                _boardedCount.value = _students.value.count { it.status == StudentStatus.BOARDED }
+                _adminFleetBuses.value = _adminFleetBuses.value.map { bus ->
+                    val boardedOnBus = _students.value.count {
+                        it.assignedBusPlate.equals(bus.plate, ignoreCase = true) &&
+                            it.status == StudentStatus.BOARDED
+                    }
+                    bus.copy(occupancyCount = boardedOnBus)
+                }
+                onComplete(true, session.summaryMessage(count, scopeLabel))
+            }.onFailure {
+                onComplete(false, "Could not reset roster. Check your connection and try again.")
+            }
+        }
+    }
+
     private fun applyAttendance(studentId: String, newStatus: StudentStatus, reason: String?, currentTimeStr: String) {
         var targetStudentName = ""
         var targetBusPlate = ""
@@ -3726,6 +3803,7 @@ class AppViewModel internal constructor(
         val fleetFlow = if (routes == null) repo.observeAllFleetBuses()
             else repo.observeAssignedFleetBuses(routes, uid.takeIf { role == UserRole.DRIVER })
 
+        val stopNotifier = if (role == UserRole.PARENT) com.example.models.StopArrivalNotifier() else null
         firestoreSyncJobs += fleetFlow
             .onEach { remoteBuses ->
                 if (BuildConfig.DEBUG && remoteBuses.isNotEmpty()) {
@@ -3744,7 +3822,7 @@ class AppViewModel internal constructor(
                         } else bus
                     }
                 } else if (!BuildConfig.DEBUG) {
-                    _adminFleetBuses.value = remoteBuses.map { bus ->
+                    val mappedFleet = remoteBuses.map { bus ->
                         val statusColor = when (bus.status) {
                             "Delayed" -> DefaultAmberAccent
                             "No Driver" -> DefaultTextTertiaryColor
@@ -3764,6 +3842,58 @@ class AppViewModel internal constructor(
                             fixMillis = bus.fixAt?.toDate()?.time,
                             speed = bus.speed.toInt()
                         )
+                    }
+                    _adminFleetBuses.value = mappedFleet
+                    if (stopNotifier != null &&
+                        firebaseAuth?.currentUser?.uid == uid &&
+                        activeFirestoreSyncKey == syncKey &&
+                        _notificationDeliveryChannel.value in setOf(NotificationDeliveryChannel.PUSH, NotificationDeliveryChannel.ALL)
+                    ) {
+                        val nowMs = System.currentTimeMillis()
+                        val trackedStops = _nearbyStations.value
+                        val child = currentChild.value
+                        val targetBus = mappedFleet.firstOrNull {
+                            child != null && it.plate.equals(child.assignedBusPlate, ignoreCase = true)
+                        }
+                        val targetStation = child?.let { st ->
+                            trackedStops.firstOrNull { it.name.equals(st.pickupStop, ignoreCase = true) }
+                        }
+                        if (targetBus != null && targetStation != null &&
+                            targetBus.fixMillis != null && nowMs - targetBus.fixMillis <= 90_000L
+                        ) {
+                            val estimate = com.example.models.RouteEtaCalculator.estimate(
+                                busPlate = targetBus.plate,
+                                busLat = targetBus.latitude,
+                                busLng = targetBus.longitude,
+                                speedKmh = targetBus.speed,
+                                stop = com.example.models.RouteStopPoint(
+                                    name = targetStation.name,
+                                    lat = targetStation.latitude,
+                                    lng = targetStation.longitude,
+                                    busPlate = targetBus.plate
+                                )
+                            )
+                            val alert = estimate?.let { stopNotifier.evaluate(it, nowMs) }
+                            if (alert != null) {
+                                val title = if (alert.proximity == com.example.models.StopProximityState.ARRIVING) {
+                                    "Bus ${alert.busPlate} arriving now"
+                                } else {
+                                    "Bus ${alert.busPlate} approaching ${alert.stopName}"
+                                }
+                                val body = if (alert.proximity == com.example.models.StopProximityState.ARRIVING) {
+                                    "Your child's shuttle is at ${alert.stopName}."
+                                } else {
+                                    "Estimated arrival in ~${alert.etaMinutes} min (${com.example.models.StopEtaEstimate.formatDistance(alert.distanceMeters)} away)."
+                                }
+                                SafiriNotificationManager.sendNotification(
+                                    getApplication(),
+                                    SafiriNotificationManager.CHANNEL_BOARDING,
+                                    "eta:${alert.busPlate}:${alert.stopName}:${alert.proximity}".hashCode(),
+                                    title,
+                                    body
+                                )
+                            }
+                        }
                     }
                     refreshDerivedRouteAndActivity(role)
                 }
