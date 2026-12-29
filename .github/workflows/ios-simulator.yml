@@ -1,0 +1,45 @@
+name: Safiri iOS Simulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/ios-simulator]
+permissions:
+  contents: read
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Xcode tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          xcodebuild -version
+          if ! command -v xcodegen; then brew install xcodegen; fi
+          xcodegen generate
+      - name: Build unsigned app for Simulator
+        run: |
+          xcodebuild -quiet -project Safiri.xcodeproj -scheme Safiri -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Derived" \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS='arm64 x86_64' build
+      - name: Verify and package app
+        run: |
+          cd "$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator"
+          plutil -lint Safiri.app/Info.plist
+          lipo -verify_arch arm64 x86_64 Safiri.app/Safiri
+          ditto -c -k --keepParent Safiri.app "$RUNNER_TEMP/Safiri-Simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Safiri-iOS-Simulator
+          path: ${{ runner.temp }}/Safiri-Simulator.zip
+          if-no-files-found: error
+          retention-days: 14
