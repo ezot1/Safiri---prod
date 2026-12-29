@@ -138,6 +138,7 @@ internal fun PhonePortal(modifier: Modifier, close: () -> Unit) {
     var signedIn by remember { mutableStateOf(FirebaseAuth.getInstance().currentUser != null) }
     var message by remember { mutableStateOf("") }
     var retry by remember { mutableIntStateOf(0) }
+    var assignments by remember { mutableStateOf<List<Map<*, *>>>(emptyList()) }
     fun leave() {
         FirebaseAuth.getInstance().signOut()
         close()
@@ -152,16 +153,21 @@ internal fun PhonePortal(modifier: Modifier, close: () -> Unit) {
                 VerifyNumber { signedIn = true }
             } else {
                 LaunchedEffect(retry) {
+                    assignments = emptyList()
                     message = "Checking school assignments…"
                     try {
                         val roles = identity("match")["roles"] as List<*>
-                        message = roles.filterIsInstance<Map<*, *>>().joinToString("\n") {
-                            "${it["school"]} • ${it["role"]}"
-                        }.ifBlank { "No active assignment. Ask your school to check your number." }
+                        assignments = roles.filterIsInstance<Map<*, *>>()
+                        message = if (assignments.isEmpty()) "No active assignment. Ask your school to check your number." else ""
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { message = e.notice() }
                 }
-                Text(message)
+                if (message.isNotEmpty()) Text(message)
+                for (item in assignments) {
+                    key(item["schoolId"], item["role"]) {
+                        TripPanel(item["schoolId"].toString(), item["school"].toString(), item["role"].toString())
+                    }
+                }
                 TextButton(onClick = { retry++ }) { Text("Refresh assignments") }
             }
             TextButton(onClick = { leave() }) { Text(if (signedIn) "Sign out" else "Back") }
@@ -234,7 +240,7 @@ internal fun SchoolCheck(uid: String, approved: @Composable () -> Unit) {
         "approved" -> {
             Text("Verified school • Manage phone access")
             OutlinedTextField(phone, { phone = it.take(20) }, label = { Text("Member phone") })
-            listOf("parent", "driver", "attendant").forEach { option ->
+            listOf("parent", "driver", "attendant", "coordinator", "headteacher").forEach { option ->
                 FilterChip(selected = option == role, onClick = { role = option }, label = { Text(option) })
             }
             Button(enabled = !busy, onClick = { send("assign") }) { Text("Assign role") }
