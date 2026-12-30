@@ -44,3 +44,23 @@ export async function parseFile(file,kind) {
     return Object.fromEntries(fields.map((key,i)=>[key,String(cells[i]??"").trim()]));
   });
 }
+
+export async function exportReport(kind,report){
+  if(kind==="accounting"){
+    const rows=report.entries.map(e=>[e.date,e.invoice,e.receipt,e.channel,e.reference,e.amount,"KES",e.reconciled?"Y":"N"]);
+    const headers=["Date","Invoice","Receipt","Channel","Reference","Amount","Currency","Reconciled"];
+    return new Blob([Papa.unparse([headers,...rows],{escapeFormulae:true})],{type:"text/csv"});
+  }
+  const workbook=new ExcelJS.Workbook();
+  for(const key of ["months","drivers","routes","history","plan"]){
+    const sheet=workbook.addWorksheet(key);
+    const rows=key==="plan"?[report.plan]:report[key];
+    if(!rows.length)continue;
+    const fields=Object.keys(rows[0]);
+    sheet.columns=fields.map(k=>({header:k,key:k,width:22}));
+    for(const row of rows)sheet.addRow(fields.map(k=>row[k]??""));
+    sheet.getRow(1).font={bold:true};
+    sheet.views=[{state:"frozen",ySplit:1}];
+  }
+  return new Blob([await workbook.xlsx.writeBuffer()],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}

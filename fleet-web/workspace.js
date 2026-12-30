@@ -2,6 +2,8 @@ const el=id=>document.getElementById(id);
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const title=s=>s[0].toUpperCase()+s.slice(1);
 const paths={
+  Finance:"M3 5h18v14H3z M3 10h18 M6 15h5",
+  Reports:"M4 20h16 M6 16v-4 M12 16V5 M18 16V9",
   Overview:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   Registry:"M3 21v-3q0-5 7-5t7 5v3M10 3a4 4 0 1 0 .01 0M17 8h6m-3-3v6",
   Readiness:"M12 2l9 4v6q0 6-9 10-9-4-9-10V6z M7 12l3 3 6-6",
@@ -139,7 +141,91 @@ function registry(d,kind,columns){
       '<div id="preview" aria-live="polite"></div>')+
     card(heading,table(list.map(title),d[kind].map(r=>list.map(k=>r[k]))));
 }
-export function mount(api,{columns,template,parseFile}){
+const kes=n=>"KES "+Number(n).toLocaleString("en-KE");
+const options=items=>items.map(id=>({id,name:id}));
+const amountField=()=>field("amount","Amount in KES","number",'min="1" max="10000000" step="1"');
+const referenceField=()=>field("reference","Statement reference","text",'minlength="4" maxlength="48"');
+function planPanel(plan){
+  if(!plan?.end)return card("Safiri subscription","<p>Pilot access. A priced plan has not been activated.</p>");
+  return card("Safiri · "+plan.plan+" · "+plan.status,
+    "<p>Term ends "+esc(plan.end)+" · "+plan.grace+" grace days. "+
+    (plan.renewal?"Renewal requested for "+plan.renewal+" days.":"")+"</p>"+
+    form("requestRenewal",select("days","Renewal in days",options([30,90,120,365])),"Request renewal"),
+    plan.days<=7||plan.restricted?"alert":"");
+}
+function financePage(data,book){
+  if(!book)return planPanel(data.plan);
+  const {invoices,entries,summary:s}=book;
+  const bills=invoices.map(i=>({...i,name:i.name+" · "+i.term+" · "+kes(i.balance)}));
+  const payments=entries.filter(e=>e.amount>(e.refunded||0)).map(e=>({...e,name:e.reference+" · "+kes(e.amount-(e.refunded||0))}));
+  return '<div class="stats">'+[["Invoiced",s.billed],["Net receipts",s.net],["Balance",s.balance],["Overdue",s.overdue]]
+    .map(([label,n])=>'<article><small>'+label+'</small><b>'+esc(kes(n))+'</b></article>').join("")+'</div>'+
+    card("Transport fees",'<p>Record confirmed transactions only. Entries here do not transfer money.</p>'+
+      form("issueFee",select("student","Student",data.students.map(s=>({id:s.id,name:s.name+" · "+s.admission})))+
+      field("term","Term and year")+field("due","Due date","date")+amountField(),"Issue invoice")+
+      form("payFee",select("invoice","Open invoice",bills.filter(i=>i.balance))+
+      select("channel","Payment method",options(["mpesa","bank"]))+referenceField()+amountField(),"Record payment"))+
+    card("Invoices",table(["Student","Term","Due","KES","Paid","Balance","Status","Reminder"],
+      invoices.map(i=>[i.name,i.term,i.due,i.total,i.paid,i.balance,i.status,i.reminder||""]))+
+      form("remindFee",select("invoice","Unpaid invoice",bills.filter(i=>i.balance)),"Show reminder in parent app"))+
+    card("Receipts and refunds",'<p>'+s.unreconciled+' unchecked entries · '+s.discrepancies+' ledger discrepancies</p>'+
+      table(["Receipt","Date","Invoice","Channel","Reference","Signed KES","Checked"],entries.map(e=>
+        [e.receipt,e.date,e.invoice,e.channel,e.reference,e.amount,e.reconciled?"Yes":"No"]))+
+      form("reconcile",select("entry","Receipt",entries.filter(e=>!e.reconciled),"receipt")+referenceField()+
+        field("amount","Signed amount in KES","number"),"Match statement")+
+      form("refundFee",select("original","Payment to refund",payments)+referenceField()+amountField(),"Record confirmed refund")+
+      '<div class="item row">'+button("Accounting CSV","accounting")+button("Print or save PDF","print")+"</div>")+
+    planPanel(data.plan);
+}
+const reportGrid=rows=>rows.length?table(Object.keys(rows[0]).map(title),rows.map(r=>Object.values(r))):"<p>No activity in this period.</p>";
+function reportsPage(data,r,dates){
+  return card("Report period",form("reports",field("from","From","date",'value="'+dates.from+'"')+
+    field("until","Until","date",'value="'+dates.until+'"'),"Apply dates")+
+    '<div class="item row">'+button("Excel workbook","workbook")+button("Print or save PDF","print")+"</div>")+
+    card("Monthly trends",'<p>Amounts in KES. Late counts use reported delays. Messages count retained parent messages.</p>'+reportGrid(r.months))+
+    card("Drivers",reportGrid(r.drivers.map(tripMetrics)))+
+    card("Routes",reportGrid(r.routes.map(tripMetrics)))+card("Trip history",reportGrid(r.history))+
+    planPanel(data.plan)+
+    (data.plan?.finance===false?"":card("Operating expense",form("addCost",select("bus","Bus",data.buses,"plate")+
+      select("kind","Expense",options(["fuel","maintenance"]))+field("date","Date","date")+referenceField()+amountField(),"Record expense")));
+}
+function tripMetrics({name,trips,boarded,absent,late,unknown,incidents,messages}){
+  return {name,trips,boarded,absent,late,unknown,incidents,messages};
+}
+
+function platformView(data){
+  const rows=data.schools;
+  const review=data.review;
+  let html=card("Platform health",'<p>'+data.checked+' notifications checked in the last 24 hours, up to 501. '+data.failures+' with unavailable channels or recipients.</p><p>Recorded Safiri income · '+kes(rows.reduce((a,s)=>a+s.revenue,0))+'</p>');
+  if(review?.schoolId){
+    html+=card("Verify "+review.name,"<p>"+[review.administrator,review.location,review.phone,review.email].map(esc).join(" · ")+"</p>"+
+      '<details><summary>Registration certificate</summary><img alt="School certificate" style="max-width:100%" src="data:image/jpeg;base64,'+esc(review.certificate)+'"></details>'+
+      button("Approve school","approved")+button("Reject submission","rejected","","danger"));
+  }
+  html+=card("School activity",table(["School","Status","Students","Buses","Trips","Plan","Expiry","Renewal days","Revenue KES"],
+    rows.map(s=>[s.name,s.status,s.students,s.buses,s.trips,s.subscription.status,s.subscription.end||"",s.subscription.renewal||"",s.revenue])));
+  for(const s of rows.filter(s=>s.status==="approved")){
+    const plan=s.subscription;
+    const choices=["pilot","small","standard","large"].map(k=>'<option '+(plan.plan===k?"selected":"")+'>'+k+'</option>').join("");
+    html+=card(s.name,'<p>First activation starts a 30-day trial. Suspension blocks new dispatches. Active trip safety remains available.</p>'+
+      form("configurePlan",'<label>Plan<select name="plan">'+choices+'</select></label>'+
+        field("grace","Grace days","number",'min="0" max="90" value="'+(plan.grace??14)+'"')+
+        '<label>Support note<input name="support" maxlength="180" value="'+esc(s.support)+'"></label>'+
+        '<label><input type="checkbox" name="finance" '+(plan.finance?"checked":"")+'> Finance</label>'+
+        '<label><input type="checkbox" name="suspended" '+(plan.status==="suspended"?"checked":"")+'> Suspend</label>',"Save school settings",s.id)+
+      (plan.end?form("renewPlan",referenceField()+amountField()+select("days","Paid days",options([30,90,120,365]))+
+        field("discount","Discount % on first term only","number",'min="0" max="99"'),"Record paid renewal",s.id):""));
+  }
+  return html+card("Recent audit activity",table(["Time","School ID","Action"],data.audit.map(r=>[new Date(r.at).toLocaleString("en-KE",{timeZone:"Africa/Nairobi"}),r.school,r.action])));
+}
+
+export function mount(api,{columns,template,parseFile,exportReport,platform=false}){
+  let book,report,dates;
+  async function extras(){
+    dates??={from:data.today.slice(0,7)+"01",until:data.today};
+    if(page==="Finance")book=data.plan?.finance===false?null:await api({action:"finance"});
+    if(page==="Reports")report=await api({action:"reports",...dates});
+  }
   let active=true, page="Overview",kind="buses",data,pending=null,busy=false,dirty=false;
   const view=el("view"),nav=document.querySelector("nav");
   function notice(text,bad=false){
@@ -149,11 +235,19 @@ export function mount(api,{columns,template,parseFile}){
   function draw(){
     dirty=false;
     pending=null;
+    if(platform){
+      el("title").textContent="Platform oversight";
+      el("school").textContent="Safiri";
+      el("day").textContent="Nairobi · EAT";
+      view.innerHTML=platformView(data);
+      return;
+    }
     el("title").textContent=page;
     nav.innerHTML=Object.keys(paths).map(name=>`<button data-page="${name}" ${name===page?'aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>${name}</button>`).join("");
     el("school").textContent=data.name;
     el("day").textContent=data.today+" · Nairobi";
-    view.innerHTML=page==="Overview"?overview(data):page==="Readiness"?readiness(data):
+    view.innerHTML=page==="Finance"?financePage(data,book):page==="Reports"?reportsPage(data,report,dates):
+      page==="Overview"?(data.plan?.days<=7||data.plan?.restricted?planPanel(data.plan):"")+overview(data):page==="Readiness"?readiness(data):
       page==="Registry"?registry(data,kind,columns):page==="Dispatch"?dispatch(data):
       safetyCards(data)+alerts(data)+card("Report a fleet incident",'<p>Open incidents block new trips on this bus. Contact the school directly for emergencies.</p>'+
       form("report",select("bus","Bus",data.buses,"plate")+field("detail","What happened?","text",'maxlength="300"'),"Report incident"));
@@ -172,9 +266,11 @@ export function mount(api,{columns,template,parseFile}){
     }
   }
   async function load(text=""){
-    const next=await api({action:"dashboard"});
+    const next=await api({action:platform?"platform":"dashboard"});
     if(!active)return;
     data=next;
+    if(!platform)await extras();
+    if(!active)return;
     draw();
     notice(text+"Updated "+new Date().toLocaleTimeString("en-KE",{timeZone:"Africa/Nairobi"})+" EAT");
   }
@@ -200,8 +296,12 @@ export function mount(api,{columns,template,parseFile}){
   nav.onclick=e=>{
     const target=e.target.closest("[data-page]");
     if(!target||!data||busy)return;
-    page=target.dataset.page;
-    draw();
+    run(async()=>{
+      const old=page;
+      page=target.dataset.page;
+      try{await extras();if(active)draw();}
+      catch(e){page=old;throw e;}
+    });
   };
   view.onchange=e=>{
     const f=e.target.form;
@@ -229,6 +329,29 @@ export function mount(api,{columns,template,parseFile}){
     e.preventDefault();
     const f=e.target,action=f.dataset.op, input=Object.fromEntries(new FormData(f));
     run(async()=>{
+      if(action==="configurePlan"||action==="renewPlan"){
+        input.target=f.dataset.id;
+        if(action==="configurePlan"){
+          input.finance=f.elements.finance.checked;input.suspended=f.elements.suspended.checked;
+          input.grace=Number(input.grace);
+        }else for(const key of ["days","discount","amount"])input[key]=Number(input[key]);
+        if(!confirm("Confirm changes for "+data.schools.find(s=>s.id===input.target).name+"?"))return;
+        return commit({action,...input});
+      }
+      if(action==="reports"){
+        const next=await api({action,...input});
+        if(active){dates=input;report=next;draw();}
+        return;
+      }
+      if(["payFee","refundFee","reconcile","issueFee","addCost"].includes(action)){
+        input.amount=Number(input.amount);
+        if(action==="refundFee"){
+          const payment=book.entries.find(e=>e.id===input.original);
+          input.invoice=payment.invoice;input.channel=payment.channel;
+        }
+        if(!confirm("Confirm this record for "+kes(input.amount)+"?"))return;
+      }
+      if(action==="requestRenewal")input.days=Number(input.days);
       if(action==="manual"||action==="file"){
         pending=null;
         el("preview").replaceChildren();
@@ -266,6 +389,21 @@ export function mount(api,{columns,template,parseFile}){
     if(!target)return;
     const {action,id}=target.dataset;
     run(async()=>{
+      if(platform&&["approved","rejected"].includes(action)){
+        if(confirm("Mark "+data.review.name+" as "+action+"?"))
+          await commit({action:"decide",decision:action,version:data.review.version,schoolId:data.review.schoolId});
+        return;
+      }
+      if(action==="print"){window.print();return;}
+      if(["accounting","workbook"].includes(action)){
+        const file=await exportReport(action,action==="accounting"?book:report);
+        if(!active)return;
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(file);
+        link.download=action==="accounting"?"transport-ledger.csv":"school-report.xlsx";
+        link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000);
+        return;
+      }
       if(action==="approveRoute"||action==="saveAlternative"){
         const order=data.trips.find(t=>t.id===id).tracking.suggestion;
         if(confirm("Approve this stop order after checking road access and safety?"))await commit({action,id,order});
@@ -302,7 +440,7 @@ export function mount(api,{columns,template,parseFile}){
   notice("Loading verified school…");
   run(()=>load());
   const timer=setInterval(()=>{
-    if(!document.hidden&&!dirty&&page==="Overview")run(()=>load());
+    if(!platform&&!document.hidden&&!dirty&&page==="Overview")run(()=>load());
   },15000);
   const age=setInterval(()=>{
     view.querySelectorAll(".telemetry[data-at]").forEach(node=>{

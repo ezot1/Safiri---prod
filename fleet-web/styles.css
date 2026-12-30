@@ -69,3 +69,15 @@ form .wide{flex-basis:100%}.rider{padding:10px 0;border-top:1px solid var(--bord
   article.alert,.alert a,.bad,#authError,#status{color:#ffb5b9}
   summary,#status.good,a{color:#74e2ce}
 }
+.stats b{overflow-wrap:anywhere;font-size:clamp(19px,2vw,30px)}
+@media print {
+  aside,button,form,#status,article:has(form[data-op="addCost"]){display:none!important}
+  main{margin:0;padding:0}
+  .scroll{overflow:visible;max-height:none}
+  table{font-size:9pt;table-layout:fixed}
+  th,td{white-space:normal;overflow-wrap:anywhere;padding:4px}
+  article{padding:8px;box-shadow:none}
+  :root,article,th,p,small{background:white;color:black}
+  tr{break-inside:avoid}
+  @page{size:A4 landscape;margin:12mm}
+}

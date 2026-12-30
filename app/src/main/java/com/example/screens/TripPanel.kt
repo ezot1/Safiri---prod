@@ -136,6 +136,7 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
     if(offline) Text("Offline or service unavailable. Last known records shown. For emergencies use the phone or SMS now.",color=MaterialTheme.colorScheme.error)
     if(notice.isNotBlank()) Text(notice)
     if(role=="parent") AbsencePlan(schoolId,revision,busy,::send)
+    if(role=="parent") FamilyFees(schoolId,uid,revision)
     if(role=="attendant") {
         Text("${pending.size} pending attendance entries")
         pending.forEach { row ->
@@ -252,4 +253,35 @@ internal fun TripPanel(schoolId: String, school: String, role: String) {
         if(role=="attendant" && t["ending"]!=true && replacement.isBlank() &&
             pending.none { it.optString("trip")==t["id"] }) action("Begin end-of-trip bus check",t,"endCheck")
     }}
+}
+
+@Composable
+private fun FamilyFees(school:String,uid:String,revision:Int){
+    var open by remember(school,uid){mutableStateOf(false)}
+    TextButton(onClick={open=!open}){Text("Transport fees and receipts")}
+    if(!open)return
+    var data by remember(school,uid,revision){mutableStateOf<Row?>(null)}
+    var error by remember(school,uid,revision){mutableStateOf(false)}
+    LaunchedEffect(school,uid,revision){
+        try{
+            data=tripApi(mapOf("action" to "fees","role" to "parent","schoolId" to school))
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){error=true}
+    }
+    if(error)Text("Fees unavailable. Contact your school.")
+    else if(data==null)Text("Checking your account…")
+    data?.let { summary ->
+        if(summary.rows("invoices").isEmpty())Text("No transport invoices.")
+        summary.rows("invoices").forEach { bill ->
+            Text("${bill["name"]} • ${bill["term"]}",style=MaterialTheme.typography.titleMedium)
+            Text("${bill["status"]} • Due ${bill["due"]}")
+            Text("KES ${bill.num("total")} • Paid ${bill.num("paid")} • Balance ${bill.num("balance")}")
+            if(bill.num("balance")>0 && bill["reminder"]!=null)Text("School reminder • ${bill["reminder"]}")
+            summary.rows("receipts").filter{it["invoice"]==bill["id"]}.forEach{ entry ->
+                Text("${entry["date"]} • ${entry["channel"]} • KES ${entry.num("amount")}")
+                Text("Receipt ${entry["receipt"]}",style=MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider()
+        }
+    }
 }

@@ -4,7 +4,7 @@ import {getAuth, onAuthStateChanged, signInWithEmailAndPassword, GoogleAuthProvi
   signInWithPopup, signOut, setPersistence, browserSessionPersistence} from "firebase/auth";
 import {getFunctions, httpsCallable} from "firebase/functions";
 import {mount} from "./workspace.js";
-import {columns,parseFile,template} from "./sheets.js";
+import {columns,parseFile,template,exportReport} from "./sheets.js";
 
 const el = id => document.getElementById(id);
 const form=el("login");
@@ -21,6 +21,9 @@ async function boot(){
   const auth=getAuth(app);
   await setPersistence(auth,browserSessionPersistence);
   const fleet=httpsCallable(getFunctions(app,"us-central1"),"schoolFleet");
+  const identity=httpsCallable(getFunctions(app,"us-central1"),"schoolIdentity");
+  const platform=location.hash==="#platform";
+  if(platform)document.querySelector("#auth h1").textContent="Safiri platform sign-in";
   let dispose;
   onAuthStateChanged(auth,user=>{
     dispose?.();
@@ -30,7 +33,12 @@ async function boot(){
     if(!user)return;
     dispose=mount(async payload=>{
       if(auth.currentUser?.uid!==user.uid) throw Error("Session changed.");
-      try {return (await fleet({...payload,schoolId:user.uid})).data;}
+      try {
+        if(platform&&payload.action==="decide")return (await identity(payload)).data;
+        const data=(await fleet({...payload,schoolId:user.uid})).data;
+        if(platform&&payload.action==="platform")data.review=(await identity({action:"next"})).data;
+        return data;
+      }
       catch(e){
         if(["functions/permission-denied","functions/unauthenticated"].includes(e.code)){
           message("Check your school approval and sign in again.");
@@ -38,7 +46,7 @@ async function boot(){
         }
         throw Error(e.code==="functions/failed-precondition"?e.message:"School service unavailable. Refresh and try again.");
       }
-    },{columns,parseFile,template});
+    },{columns,parseFile,template,exportReport,platform});
   });
   const toggle=disabled=>{form.querySelector("button").disabled=el("google").disabled=disabled;};
   async function login(action){

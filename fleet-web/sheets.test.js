@@ -27,3 +27,14 @@ test("reject spreadsheet formulas",async()=>{
   sheet.addRow(["KDB 001A",{formula:"1+1",result:2}]);
   await assert.rejects(parseFile(new File([await book.xlsx.writeBuffer()],"fleet.xlsx"),"buses"),/formulas/);
 });
+
+test("report export keeps numeric balances and treats labels as text",async()=>{
+  const {exportReport}=await import("./sheets.js");
+  const book=new ExcelJS.Workbook();
+  const data={months:[{name:"2027-02",fees:4000}],drivers:[{driver:"=1+1"}],routes:[],history:[],plan:{status:"trial"}};
+  await book.xlsx.load(await (await exportReport("workbook",data)).arrayBuffer());
+  assert.equal(book.getWorksheet("months").getCell("B2").value,4000);
+  assert.equal(book.getWorksheet("drivers").getCell("A2").type,ExcelJS.ValueType.String);
+  const csv=await (await exportReport("accounting",{entries:[{reference:"=2",amount:-125}]})).text();
+  assert.ok(csv.includes("'=2")&&csv.includes("-125"));
+});
