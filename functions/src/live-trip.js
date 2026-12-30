@@ -112,6 +112,13 @@ function record(t,input,who,now){
     t.anchor={lat:next.lat,lng:next.lng};
   }
   const eta=estimates(t,fix);
+  // Freeze the first estimate before arrival. A later fix must never rewrite the forecast.
+  if(t.measuring)for(const stop of remaining(t)){
+    if(stop.firstEta==null&&distance(stop,fix)>ARRIVAL&&eta.has(stop.id)){
+      stop.predictedAt=now;
+      stop.firstEta=now+eta.get(stop.id)*60000;
+    }
+  }
   const sent=new Set();
   for(const s of t.students.filter(active)){
     const minutes=eta.get(s.stop);

@@ -2,6 +2,7 @@ const el=id=>document.getElementById(id);
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const title=s=>s[0].toUpperCase()+s.slice(1);
 const paths={
+  Pilot:"M3 21V3h16l-4 5 4 5H3",
   Finance:"M3 5h18v14H3z M3 10h18 M6 15h5",
   Reports:"M4 20h16 M6 16v-4 M12 16V5 M18 16V9",
   Overview:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -198,6 +199,66 @@ function tripMetrics({name,trips,boarded,absent,late,unknown,incidents,messages}
   return {name,trips,boarded,absent,late,unknown,incidents,messages};
 }
 
+const percent=value=>value==null?"Pending":Number(value).toLocaleString("en-KE",{maximumFractionDigits:2})+"%";
+const ratio=r=>r.numerator+" of "+r.denominator;
+const callRate=n=>n==null?"Pending":Number(n).toFixed(2);
+function outcomes(s){
+  if(!s)return card("Pilot measures","<p>No measurement window configured.</p>");
+  const groups=[
+    ["Accountability",s.accountability,ratio(s.accountability)+" trips verified · "+s.unresolved+" unresolved"],
+    ["Arrival within 5 min",s.accuracy,ratio(s.accuracy)+" stops · "+s.missingPrediction+" missing ETA · "+s.missingArrival+" missing arrival · "+s.missingRoute+" trips without routes"],
+    ["Fewer location calls",s.enquiries,callRate(s.enquiries.base)+" baseline · "+callRate(s.enquiries.current)+" current per 100 trips"],
+    ["Parent adoption",s.adoption,ratio(s.adoption)+" households · "+s.app+" app · "+s.sms+" SMS"]
+  ];
+  const ratings=Object.entries(s.feedback||{}).map(([k,r])=>[k,r.responses,(r.total/r.responses).toFixed(1)]);
+  return '<p>'+esc(s.from)+" to "+esc(s.until)+' · Nairobi service dates</p><div class="stats">'+groups.map(([title,r,note])=>
+    '<article><small>'+esc(title)+'</small><b>'+esc(percent(r.value))+'</b><strong class="'+(r.met===false?"bad":"")+'">'+
+    (r.met==null?"Awaiting data":r.met?"On target":"Below target")+" · "+r.target+'%</strong><p>'+esc(note)+'</p></article>').join("")+'</div>'+card("Pilot feedback",table(["Role and topic","Responses","Mean out of 5"],ratings));
+}
+function pilotPage(p,today){
+  const s=p.summary;
+  const number=(name,label,min=0)=>field(name,label,"number",'min="'+min+'" max="1000000" step="1"');
+  let html=outcomes(s);
+  if(!s||s.until<today)html+=card("Set a measurement window",
+    "<p>Use the same school's pre-pilot counts. Enrolled guardian numbers define the household count when you save. The window cannot be replaced until it ends.</p>"+
+    form("pilotWindow",field("from","First day","date")+field("until","Last day","date")+
+      number("baselineTrips","Baseline trips",1)+number("baselineCalls","Baseline location calls"),"Set window"));
+  if(s&&s.from<=today)html+=card("Location enquiries",
+    "<p>Baseline · "+p.baselineCalls+" calls across "+p.baselineTrips+" trips. Current total · "+(p.calls??"not recorded")+".</p>"+
+    form("pilotCalls",number("calls","Total location calls in this window"),"Update total"))+
+    card("Record interview feedback","<p>Record one anonymous score per question. 1 means very difficult and 5 means very easy.</p>"+
+    form("pilotFeedback",select("role","Participant",options(["Parent","Driver","Attendant","Coordinator","Headteacher","Administrator"]))+
+      select("topic","Topic",options(["Access","ETA","Safety","Communication","Fees"]))+
+      select("score","Ease of use",options([1,2,3,4,5])),"Save score"))+
+    card("Verified SMS use","<p>Record confirmed participation once per household. A sent notification alone does not count.</p>"+
+    form("pilotSms",field("phone","Enrolled guardian number","tel")+select("status","Evidence",options(["Confirmed","Remove confirmation"])),"Update participation"));
+  return html;
+}
+function candidateView(record){
+  if(!record)return "";
+  const html=record.phases.map(p=>{
+    const issues=p.checks.filter(c=>c.result!=="pass").length;
+    const rows=p.checks.map(c=>[c.name,c.result,c.device||"",c.proof||"",c.defect||"",c.at?new Date(c.at).toLocaleString("en-KE",{timeZone:"Africa/Nairobi"}):""]);
+    return '<details><summary>Phase '+p.phase+" · "+(p.signed?"Signed":issues?issues+" outstanding":"Awaiting sign-off")+'</summary>'+
+      table(["Check","Outcome","Device or system","Evidence","Defect","Time EAT"],rows)+
+      form("evidence",select("gate","Check",options(p.checks.map(c=>c.name)))+
+        select("result","Outcome",options(["blocked","fail","pass"]))+
+        field("device","Device model and OS or environment","text",'maxlength="120"')+
+        field("proof","Test record or evidence reference","text",'maxlength="300"')+
+        '<label>Open defect<input name="defect" maxlength="200"></label>',"Record evidence",p.phase)+
+      (p.signed?'<p>Signed by '+esc(p.signed.actor)+" · "+esc(new Date(p.signed.at).toISOString())+'</p>':
+        p.ready?button("Sign off phase "+p.phase,"signPhase",p.phase):"")+'</details>';
+  }).join("");
+  return card(record.id+" · "+(record.complete?"All phases signed":"Release blocked"),
+    "<p>Changing a check clears sign-off for that phase and later phases. Use anonymous evidence references.</p>"+html);
+}
+function pilotControls(data,candidate,selection){
+  const approved=data.schools.filter(s=>s.status==="approved");
+  return card("Release evidence",form("candidate",field("build","Build ID or commit","text",'pattern="[a-zA-Z0-9_\\-]{7,128}"'),"Open candidate"))+
+    candidateView(candidate)+card("Supervised pilot",form("pilotSummary",select("target","School to measure",approved),"View measures"))+
+    (selection?'<h2>'+esc(selection.name)+'</h2>'+outcomes(selection.summary):"");
+}
+
 function platformView(data){
   const rows=data.schools;
   const review=data.review;
@@ -229,10 +290,11 @@ function platformView(data){
 }
 
 export function mount(api,{columns,template,parseFile,matchBank,exportReport,platform=false}){
-  let book,report,dates,bankMatches=[];
+  let book,report,dates,pilot,candidate,selection,bankMatches=[];
   async function extras(){
     dates??={from:data.today.slice(0,7)+"-01",until:data.today};
     if(page==="Finance")book=data.plan?.finance===false?null:await api({action:"finance"});
+    if(page==="Pilot")pilot=await api({action:"pilot"});
     if(page==="Reports")report=await api({action:"reports",...dates});
   }
   let active=true, page="Overview",kind="buses",data,pending=null,busy=false,dirty=false;
@@ -249,14 +311,14 @@ export function mount(api,{columns,template,parseFile,matchBank,exportReport,pla
       el("title").textContent="Platform oversight";
       el("school").textContent="Safiri";
       el("day").textContent="Nairobi · EAT";
-      view.innerHTML=platformView(data);
+      view.innerHTML=pilotControls(data,candidate,selection)+platformView(data);
       return;
     }
     el("title").textContent=page;
     nav.innerHTML=Object.keys(paths).map(name=>`<button data-page="${name}" ${name===page?'aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>${name}</button>`).join("");
     el("school").textContent=data.name;
     el("day").textContent=data.today+" · Nairobi";
-    view.innerHTML=page==="Finance"?financePage(data,book):page==="Reports"?reportsPage(data,report,dates):
+    view.innerHTML=page==="Pilot"?pilotPage(pilot,data.today):page==="Finance"?financePage(data,book):page==="Reports"?reportsPage(data,report,dates):
       page==="Overview"?(data.plan?.days<=7||data.plan?.restricted?planPanel(data.plan):"")+overview(data):page==="Readiness"?readiness(data):
       page==="Registry"?registry(data,kind,columns):page==="Dispatch"?dispatch(data):
       safetyCards(data)+alerts(data)+card("Report a fleet incident",'<p>Open incidents block new trips on this bus. Contact the school directly for emergencies.</p>'+
@@ -280,6 +342,10 @@ export function mount(api,{columns,template,parseFile,matchBank,exportReport,pla
     if(!active)return;
     data=next;
     if(!platform)await extras();
+    else{
+      if(candidate)candidate=await api({action:"candidate",build:candidate.id});
+      if(selection)selection={...selection,...await api({action:"pilotSummary",target:selection.target})};
+    }
     if(!active)return;
     draw();
     notice(text+"Updated "+new Date().toLocaleTimeString("en-KE",{timeZone:"Africa/Nairobi"})+" EAT");
@@ -340,6 +406,26 @@ export function mount(api,{columns,template,parseFile,matchBank,exportReport,pla
     e.preventDefault();
     const f=e.target,action=f.dataset.op, input=Object.fromEntries(new FormData(f));
     run(async()=>{
+      if(action==="pilotSummary"){
+        const school=data.schools.find(s=>s.id===input.target);
+        selection={target:school.id,name:school.name,...await api({action,target:school.id})};
+        if(active)draw();
+        return;
+      }
+      if(action==="candidate"||action==="evidence"){
+        if(action==="evidence")Object.assign(input,{phase:Number(f.dataset.id),build:candidate.id,revision:candidate.revision});
+        candidate=await api({action,...input});
+        if(active){draw();notice(action==="candidate"?"Candidate loaded.":"Evidence saved.");}
+        return;
+      }
+      if(["pilotCalls","pilotSms","pilotFeedback","pilotWindow"].includes(action)){
+        for(const k of ["calls","baselineTrips","baselineCalls","score"])if(k in input)input[k]=Number(input[k]);
+        if(action==="pilotSms")input.confirmed=input.status==="Confirmed";
+        if(action==="pilotWindow"){
+          if(!confirm("Freeze the dates, baseline and eligible household count?"))return;
+        }else input.from=pilot.summary.from;
+        return commit({action,...input});
+      }
       if(action==="bankFile"){
         const rows=await matchBank(input.file,book.entries);
         if(!active)return;
@@ -415,6 +501,13 @@ export function mount(api,{columns,template,parseFile,matchBank,exportReport,pla
     if(!target)return;
     const {action,id}=target.dataset;
     run(async()=>{
+      if(action==="signPhase"){
+        if(confirm("Sign phase "+id+" for "+candidate.id+" using the reviewed evidence?")){
+          candidate=await api({action,phase:Number(id),build:candidate.id,revision:candidate.revision});
+          if(active){draw();notice("Sign-off recorded.");}
+        }
+        return;
+      }
       if(platform&&["approved","rejected"].includes(action)){
         if(confirm("Mark "+data.review.name+" as "+action+"?"))
           await commit({action:"decide",decision:action,version:data.review.version,schoolId:data.review.schoolId});
