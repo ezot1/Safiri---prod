@@ -210,9 +210,10 @@ function outcomes(s){
     ["Fewer location calls",s.enquiries,callRate(s.enquiries.base)+" baseline · "+callRate(s.enquiries.current)+" current per 100 trips"],
     ["Parent adoption",s.adoption,ratio(s.adoption)+" households · "+s.app+" app · "+s.sms+" SMS"]
   ];
+  const ratings=Object.entries(s.feedback||{}).map(([k,r])=>[k,r.responses,(r.total/r.responses).toFixed(1)]);
   return '<p>'+esc(s.from)+" to "+esc(s.until)+' · Nairobi service dates</p><div class="stats">'+groups.map(([title,r,note])=>
     '<article><small>'+esc(title)+'</small><b>'+esc(percent(r.value))+'</b><strong class="'+(r.met===false?"bad":"")+'">'+
-    (r.met==null?"Awaiting data":r.met?"On target":"Below target")+" · "+r.target+'%</strong><p>'+esc(note)+'</p></article>').join("")+'</div>';
+    (r.met==null?"Awaiting data":r.met?"On target":"Below target")+" · "+r.target+'%</strong><p>'+esc(note)+'</p></article>').join("")+'</div>'+card("Pilot feedback",table(["Role and topic","Responses","Mean out of 5"],ratings));
 }
 function pilotPage(p,today){
   const s=p.summary;
@@ -225,6 +226,10 @@ function pilotPage(p,today){
   if(s&&s.from<=today)html+=card("Location enquiries",
     "<p>Baseline · "+p.baselineCalls+" calls across "+p.baselineTrips+" trips. Current total · "+(p.calls??"not recorded")+".</p>"+
     form("pilotCalls",number("calls","Total location calls in this window"),"Update total"))+
+    card("Record interview feedback","<p>Record one anonymous score per question. 1 means very difficult and 5 means very easy.</p>"+
+    form("pilotFeedback",select("role","Participant",options(["Parent","Driver","Attendant","Coordinator","Headteacher","Administrator"]))+
+      select("topic","Topic",options(["Access","ETA","Safety","Communication","Fees"]))+
+      select("score","Ease of use",options([1,2,3,4,5])),"Save score"))+
     card("Verified SMS use","<p>Record confirmed participation once per household. A sent notification alone does not count.</p>"+
     form("pilotSms",field("phone","Enrolled guardian number","tel")+select("status","Evidence",options(["Confirmed","Remove confirmation"])),"Update participation"));
   return html;
@@ -413,8 +418,8 @@ export function mount(api,{columns,template,parseFile,matchBank,exportReport,pla
         if(active){draw();notice(action==="candidate"?"Candidate loaded.":"Evidence saved.");}
         return;
       }
-      if(["pilotCalls","pilotSms","pilotWindow"].includes(action)){
-        for(const k of ["calls","baselineTrips","baselineCalls"])if(k in input)input[k]=Number(input[k]);
+      if(["pilotCalls","pilotSms","pilotFeedback","pilotWindow"].includes(action)){
+        for(const k of ["calls","baselineTrips","baselineCalls","score"])if(k in input)input[k]=Number(input[k]);
         if(action==="pilotSms")input.confirmed=input.status==="Confirmed";
         if(action==="pilotWindow"){
           if(!confirm("Freeze the dates, baseline and eligible household count?"))return;

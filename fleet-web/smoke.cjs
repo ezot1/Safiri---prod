@@ -15,7 +15,7 @@ const shell=fs.readFileSync('index.html','utf8').replace(/<link rel="stylesheet"
 await p.setContent(shell);
 await p.addStyleTag({path:'styles.css'});
 await p.addScriptTag({content:fs.readFileSync('workspace.js','utf8').replace('export function','function')+
-'\nconst sample='+JSON.stringify(data)+'; mount(async input=>{ if(input.action==="acknowledge")sample.incidents[0].state="acknowledged"; if(input.action==="preview")return {rows:[{line:2,record:input.rows[0],errors:["Duplicate in school or file"]}]};return sample},{columns:{buses:["plate","capacity"],drivers:["name","email","phone"],students:["admission","name","guardian"]}});'});
+'\nconst sample='+JSON.stringify(data)+'; mount(async input=>{ if(input.action==="pilot")return {}; if(input.action==="acknowledge")sample.incidents[0].state="acknowledged"; if(input.action==="preview")return {rows:[{line:2,record:input.rows[0],errors:["Duplicate in school or file"]}]};return sample},{columns:{buses:["plate","capacity"],drivers:["name","email","phone"],students:["admission","name","guardian"]}});'});
 p.setDefaultTimeout(3000);
 const click=name=>p.getByRole('button',{name,exact:true}).click();
 await p.getByText('4 min',{exact:true}).waitFor();

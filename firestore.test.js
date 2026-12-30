@@ -1477,6 +1477,8 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     const from="2027-02-01";
     await call(first,"pilotWindow",{from,until:"2027-02-07",baselineCalls:10,baselineTrips:100});
     await call(first,"pilotCalls",{from,calls:0});
+    await call(first,"pilotFeedback",{from,role:"Parent",topic:"ETA",score:4});
+    await assert.rejects(call(first,"pilotFeedback",{from,role:"Parent",topic:"ETA",score:6}));
     await call(first,"pilotSms",{from,phone:phones.parent,confirmed:true});
     await assert.rejects(call(second,"pilotCalls",{from,calls:5}));
     await assert.rejects(call(first,"pilotSummary",{target:second}));
@@ -1524,6 +1526,7 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     assert.equal(incomplete.summary.unresolved,1);
     assert.equal(incomplete.summary.adoption.numerator,1);
     assert.equal(incomplete.summary.app,1);
+    assert.equal(incomplete.summary.feedback["Parent / ETA"].total,4);
     assert.equal(incomplete.summary.sms,1);
     assert.ok(!JSON.stringify(incomplete).includes(phones.parent));
     assert.ok(!JSON.stringify(incomplete).includes("Student A"));

@@ -50,7 +50,7 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
         return {...fields,id:doc.id};
       });
     };
-    if(["pilot","pilotWindow","pilotCalls","pilotSms"].includes(action))
+    if(["pilot","pilotWindow","pilotCalls","pilotSms","pilotFeedback"].includes(action))
       return require("./pilot").pilot({tx,school,input,read,check,audit,today,uid});
     const billing=require("./finance");
     const account=db.doc("school_plans/"+uid);

@@ -38,7 +38,7 @@ function measure(rows,config,today){
   const reduction=base>0&&current!==null?100*(base-current)/base:null;
   const accuracy=rate(hits,scheduled,90);
   if(missingRoute)accuracy.met=false;
-  return {from,until,accountability:rate(safe,ended,100),unresolved:ended-safe,
+  return {from,until,feedback:config.feedback||{},accountability:rate(safe,ended,100),unresolved:ended-safe,
     accuracy,missingPrediction,missingArrival,missingRoute,
     enquiries:{base,current,value:reduction,target:50,met:reduction===null?null:reduction>=50},
     adoption:rate(new Set([...app,...sms]).size,eligible.size,95),app:app.size,sms:sms.size};
@@ -61,7 +61,7 @@ async function pilot({tx,school,input,read,check,audit,today,uid}){
   }
   if(input.action==="pilotWindow"){
     const {from,until,baselineTrips,baselineCalls}=input;
-    check(dateOK(from)&&dateOK(until)&&from<=until&&Date.parse(until)-Date.parse(from)<=90*86400000&&
+    check(dateOK(from)&&dateOK(until)&&from>=today&&from<=until&&Date.parse(until)-Date.parse(from)<=90*86400000&&
       count(baselineTrips)&&baselineTrips>0&&count(baselineCalls),"Check the dates and baseline totals.");
     check(!cfg||cfg.until<today&&from>cfg.until,"Preserve the current measurement window.");
     const eligible=[...new Set((await read("students")).filter(s=>s.guardian).map(s=>household(uid,s.guardian)))];
@@ -70,7 +70,17 @@ async function pilot({tx,school,input,read,check,audit,today,uid}){
     tx.set(ref,{from,until,baselineTrips,baselineCalls,calls:null,eligible,sms:[]});
   }else{
     check(cfg&&input.from===cfg.from&&today>=cfg.from,"Refresh the measurement window.");
-    if(input.action==="pilotCalls"){
+    if(input.action==="pilotFeedback"){
+      const {role,topic,score}=input;
+      check(["Parent","Driver","Attendant","Coordinator","Headteacher","Administrator"].includes(role)&&
+        ["Access","ETA","Safety","Communication","Fees"].includes(topic)&&Number.isInteger(score)&&score>=1&&score<=5,
+        "Choose a role, topic and a score from 1 to 5.");
+      const id=role+" / "+topic;
+      const feedback=cfg.feedback||{};
+      const old=feedback[id]||{responses:0,total:0};
+      feedback[id]={responses:old.responses+1,total:old.total+score};
+      tx.update(ref,{feedback});
+    }else if(input.action==="pilotCalls"){
       check(count(input.calls),"Enter the cumulative number of location enquiries.");
       tx.update(ref,{calls:input.calls});
     }else{
