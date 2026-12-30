@@ -1587,9 +1587,71 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
 
 test("clients cannot forge provider settlements, subscription changes, mail routes or transport receipts",async()=>{
   const school=newSchoolUser("schoolA");
-  for(const path of ["release_candidates/testbuild001","schools/schoolA/operations/pilot","fee_checkouts/demo","fee_checkout_locks/demo","verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
+  for(const path of ["schools/schoolA/pilot_participation/example","release_candidates/testbuild001","schools/schoolA/operations/pilot","fee_checkouts/demo","fee_checkout_locks/demo","verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
       "report_schedules/schoolA","schools/schoolA/feeEntries/demo","schools/schoolA/fees/demo","schools/schoolA/costs/demo"]){
     await assertFails(school.doc(path).set({status:"verified",amount:100,email:"somebody@example.org"}));
     await assertFails(school.doc(path).get());
   }
+});
+
+test("pilot drill isolates 80 parent reads across four concurrent schools and restores an interrupted trip in the emulator",async()=>{
+  const assert=require("node:assert/strict");
+  const {initializeApp,deleteApp}=require("firebase-admin/app");
+  const {getFirestore}=require("firebase-admin/firestore");
+  const {rosterKey}=require("./functions/src/fleet-policy");
+  const {handler}=require("./functions/src/school-trips");
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST||"",/^(localhost|127\.0\.0\.1):\d+$/);
+  const app=initializeApp({projectId:PROJECT_ID},"pilot-drill");
+  const db=getFirestore(app);
+  try{
+    const batch=db.batch(),users=new Map(),calls=[];
+    const now=Date.parse("2027-02-01T06:00:00Z");
+    const api=handler(db,{HttpsError:Error,now:()=>now,auth:{getUser:async uid=>({
+      phoneNumber:users.get(uid),tokensValidAfterTime:"2025-01-01"})}});
+    for(let n=0;n<4;n++){
+      const schoolId="pilotSchool"+n;
+      const profile={name:schoolId,ownerUid:schoolId,administrator:"Test admin"};
+      batch.set(db.doc("schools/"+schoolId),profile);
+      batch.set(db.doc("school_verifications/"+schoolId),{...profile,status:"approved"});
+      for(let i=0;i<20;i++){
+        const uid=schoolId+"parent"+i,phone="254710"+String(n*20+i).padStart(6,"0");
+        users.set(uid,phone);
+        batch.set(db.doc("school_roster/"+rosterKey(schoolId,phone,"parent")),
+          {uid,phone,role:"parent",schoolId,active:true});
+        const ride=schoolId+"trip"+i;
+        batch.set(db.doc("schools/"+schoolId+"/trips/"+ride),{id:ride,state:"active",bus:ride,plate:"Test",date:"2027-02-01",
+          students:[{id:uid,name:uid,guardian:phone,state:"expected",version:0,stop:"A"}],
+          route:[{id:"A",name:"Gate",lat:-1.27,lng:36.9}],alerts:[],measuring:true,pilotStart:"2027-02-01"});
+        calls.push(async()=>{
+          const start=performance.now();
+          const out=await api({auth:{uid,token:{phone_number:phone,auth_time:1800000000,firebase:{sign_in_provider:"phone"}}},
+            data:{schoolId,role:"parent",action:"list"}});
+          assert.deepEqual(out.trips.map(t=>t.id),[ride]);
+          assert.deepEqual(out.trips[0].students.map(s=>s.id),[uid]);
+          return performance.now()-start;
+        });
+      }
+    }
+    await batch.commit();
+    const durations=[];
+    for(let i=0;i<20;i+=5){
+      const group=[0,1,2,3].flatMap(n=>calls.slice(20*n+i,20*n+i+5));
+      durations.push(...await Promise.all(group.map(call=>call())));
+    }
+    durations.sort((a,b)=>a-b);
+    console.log("Pilot emulator: 80 reads, 20 simultaneous requests across 4 schools, p95 ms",Math.round(durations[75]));
+    const trip=db.doc("schools/pilotSchool0/trips/pilotSchool0trip0");
+    const snapshot=(await trip.get()).data();
+    const markers=db.collection("schools/pilotSchool0/pilot_participation");
+    assert.equal((await markers.get()).size,20);
+    const restored=db.doc("rehearsal/isolated/trips/restored");
+    await restored.set(snapshot);
+    await restored.update({students:[]});
+    assert.equal((await restored.get()).get("students").length,0);
+    await restored.set(snapshot);
+    assert.deepEqual((await restored.get()).data(),snapshot);
+    assert.deepEqual((await trip.get()).data(),snapshot);
+    await calls[0]();
+    assert.equal((await markers.get()).size,20);
+  }finally{await deleteApp(app);}
 });

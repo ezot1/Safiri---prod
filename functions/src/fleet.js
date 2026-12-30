@@ -302,7 +302,7 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       }
       const departure={id:ref.id,alerts:[]};
       enqueue(tx,db,uid,departure,students.map(s=>({type:"reminder",at:now(),student:s.id,phones:[s.guardian]})));
-      tx.create(ref,{route,period,measuring,date:today,useTracker:input.useTracker===true,students,coordinator,headteacher,alerts:departure.alerts,bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
+      tx.create(ref,{route,period,measuring,pilotStart:measuring?window.from:null,date:today,useTracker:input.useTracker===true,students,coordinator,headteacher,alerts:departure.alerts,bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
         attendantName:a.name,driverPhone:d.phone,attendantPhone:a.phone,state:"active",
         temporary:input.remember !== true && Boolean(b.defaultDriver) &&
           (b.defaultDriver !== driver || b.defaultAttendant !== attendant),
@@ -312,7 +312,7 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
     }
     const summary = {plan,name:profile.name,today,incidents:data.incidents,
       trips:trips.map(t=>{
-        const {driverPhone,attendantPhone,fixes,preferences,chat,pilotViews,...rest}=t;
+        const {driverPhone,attendantPhone,fixes,preferences,chat,pilotStart,...rest}=t;
         return {...rest,tracking:tracking.live(t,"owner",null,now())};
       }), reminders:reminders(data,today)};
     if (action === "monitor") return summary;

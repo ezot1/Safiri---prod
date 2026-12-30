@@ -24,10 +24,11 @@ await p.getByText('Resolve',{exact:true}).waitFor();
 
 for(const width of [1376,390]){
 await p.setViewportSize({width,height:850});
-for(const tab of ['Finance','Reports','Registry','Readiness','Incidents','Dispatch','Overview']){
+for(const tab of ['Pilot','Finance','Reports','Registry','Readiness','Incidents','Dispatch','Overview']){
 await click(tab);
 assert.equal(await p.locator('h1#title').textContent(),tab);
 assert.equal(await p.evaluate(()=>document.body.scrollWidth<=innerWidth),true,tab+width);
+if(tab==='Pilot')await p.getByText('Set a measurement window').waitFor();
 if(tab==='Finance')await p.getByText('KES 700',{exact:true}).waitFor();
 if(tab==='Reports'){await p.getByText('Monthly trends',{exact:true}).waitFor();assert.equal(await p.locator('input[name=from]').inputValue(),"2027-01-01");}
 if(tab==='Dispatch'){
@@ -49,7 +50,12 @@ assert.equal(await p.getByText("Save 1 record(s)").count(),0);
 }
 }
 await p.evaluate(()=>{
-  mount(async()=>({schools:[{id:"demo",name:"Pilot",status:"approved",students:10,buses:2,trips:5,revenue:0,
+  const metric={numerator:1,denominator:2,target:90,value:50,met:false};
+  mount(async(input)=>input.action==="candidate"?{id:input.build,revision:0,complete:false,phases:[
+    {phase:1,ready:false,checks:[{name:"Android parent",result:"pending"}]}]}:
+    input.action==="pilotSummary"?{summary:{from:"2027-01-01",until:"2027-01-05",accountability:metric,
+      adoption:metric,accuracy:metric,enquiries:{...metric,base:2,current:1},unresolved:1,missingPrediction:1,
+      missingArrival:0,missingRoute:0,app:1,sms:0}}:({schools:[{id:"demo",name:"Pilot",status:"approved",students:10,buses:2,trips:5,revenue:0,
     subscription:{status:"pilot",finance:true}}],audit:[],checked:1,failures:0}),{platform:true});
 });
 await p.getByText("Platform oversight").waitFor();
@@ -57,6 +63,15 @@ await p.locator("select[name=school]").selectOption("demo");
 for(const category of ["SMS","Maps","Hosting","Maintenance","Support"])await p.locator("input[name="+category+"]").fill("200");
 await click("Calculate cost");
 await p.getByText(/KES 100 per student/).waitFor();
-console.log("OK: 7 panels, 2 sizes, incident acknowledgement, invalid import");
+await p.locator("select[name=target]").selectOption("demo");
+await click("View measures");
+await p.getByText(/1 missing ETA/).waitFor();
+await p.locator("input[name=build]").fill("release-001");
+await click("Open candidate");
+await p.getByText("release-001 · Release blocked").waitFor();
+await p.getByText("Phase 1 · 1 outstanding").click();
+assert.equal(await p.locator('[data-action=signPhase]').count(),0);
+assert.ok(await p.evaluate(()=>document.body.scrollWidth<=innerWidth));
+console.log("OK: 8 panels, 2 sizes, incident acknowledgement, invalid import");
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

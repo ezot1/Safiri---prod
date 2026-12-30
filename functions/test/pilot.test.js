@@ -5,8 +5,8 @@ const {record}=require("../src/live-trip");
 const {release,gates}=require("../src/release");
 const date="2027-02-02";
 const config={from:"2027-02-01",until:"2027-02-07",baselineCalls:8,baselineTrips:8,calls:1,
-  eligible:["a","b","c"],sms:["a","c","outsider"]};
-const trip={date,state:"finished",students:[{state:"released",collectedBy:"Guardian"}],pilotViews:["a","b"],
+  eligible:["a","b","c"],app:["a","b"],sms:["a","c","outsider"]};
+const trip={date,state:"finished",students:[{state:"released",collectedBy:"Guardian"}],
   route:[{predictedAt:10000,firstEta:100000,arrived:400000}]};
 test("count unresolved trips, missing forecasts and missing arrivals, deduplicating channels",()=>{
   const summary=measure([trip,{...trip,state:"active",ending:true,students:[{state:"aboard"}],

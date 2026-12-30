@@ -15,11 +15,10 @@ function rate(n,d,target){
 function measure(rows,config,today){
   const {from,until,baselineTrips,baselineCalls,calls}=config;
   const eligible=new Set(config.eligible);
-  const app=new Set(),sms=new Set((config.sms||[]).filter(id=>eligible.has(id)));
+  const app=new Set((config.app||[]).filter(id=>eligible.has(id))),sms=new Set((config.sms||[]).filter(id=>eligible.has(id)));
   let ended=0,safe=0,scheduled=0,hits=0,missingPrediction=0,missingArrival=0,missingRoute=0;
   for(const t of rows){
     if(!dateOK(t.date)||t.date<from||t.date>until||t.date>today)continue;
-    for(const id of t.pilotViews||[])if(eligible.has(id))app.add(id);
     // An unfinished journey from a previous service day cannot disappear from the denominator.
     if(t.state!=="finished"&&!t.ending&&t.date===today)continue;
     ended++;
@@ -49,7 +48,8 @@ async function dashboard(tx,school,config,check,today){
   const query=school.collection("trips").where("date",">=",config.from).where("date","<=",config.until);
   const trips=await tx.get(query.limit(2001));
   check(trips.size<=2000,"Use a shorter measurement window.");
-  return measure(trips.docs.map(d=>d.data()),config,today);
+  const markers=await tx.get(school.collection("pilot_participation").where("window","==",config.from));
+  return measure(trips.docs.map(d=>d.data()),{...config,app:markers.docs.map(d=>d.get("household"))},today);
 }
 async function pilot({tx,school,input,read,check,audit,today,uid}){
   const ref=school.collection("operations").doc("pilot");
