@@ -19,6 +19,8 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
   const input = request.data || {};
   if (input.schoolId !== uid) deny();
   const {action, kind} = input;
+  if(["platform","configurePlan","renewPlan"].includes(action))
+    return require("./platform").platform({db,request,input,check,deny,now:now(),stamp});
   const school = db.doc("schools/" + uid);
   const collection = name => school.collection(name);
   const access = (role, phone) => db.doc("school_roster/" + rosterKey(uid, phone, role));
@@ -48,6 +50,25 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
         return {...fields,id:doc.id};
       });
     };
+    const billing=require("./finance");
+    const account=db.doc("school_plans/"+uid);
+    const plan=billing.subscription((await tx.get(account)).data(),now());
+    if(action==="requestRenewal"){
+      check(plan.end&&[30,90,120,365].includes(input.days),"Select a renewal duration.");
+      tx.update(account,{renewal:input.days});
+      audit(uid);
+      return {};
+    }
+    if(plan.restricted && ["import","linkDriver","dispatch","issueFee"].includes(action))
+      check(false,"Contact Safiri to renew. Active trips and safety tools remain available.");
+    if(["finance","issueFee","payFee","refundFee","remindFee","reconcile"].includes(action)){
+      check(plan.finance,"Finance is disabled for this school.");
+      return billing.finance({input,tx,collection,read,check,audit,now:now(),today,plan,uid});
+    }
+    if(["reports","addCost"].includes(action)){
+      if(action==="addCost")check(plan.finance&&!plan.restricted,"Cost entry unavailable.");
+      return require("./reports").schoolReports({tx,collection,check,read,input,today,audit,plan});
+    }
     const roster = async row => (await tx.get(access(kind.slice(0,-1), row.phone))).data();
     if (action === "preview" || action === "import") {
       check(kinds.includes(kind) && Array.isArray(input.rows) && input.rows.length > 0 &&
@@ -274,7 +295,7 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       audit(ref.id,{bus,driver,attendant,remember:input.remember === true});
       return {};
     }
-    const summary = {name:profile.name,today,incidents:data.incidents,
+    const summary = {plan,name:profile.name,today,incidents:data.incidents,
       trips:trips.map(t=>{
         const {driverPhone,attendantPhone,fixes,preferences,chat,...rest}=t;
         return {...rest,tracking:tracking.live(t,"owner",null,now())};

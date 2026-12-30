@@ -136,6 +136,7 @@ function applyEvent(t, input, actor, now) {
       check(!t.sos && emergency.includes(input.category) && !(t.ending && input.category==="breakdown"),"Select a category or review the open SOS.");
       const {lat,lng}=input;
       const located=Number.isFinite(lat)&&Math.abs(lat)<=90 && Number.isFinite(lng)&&Math.abs(lng)<=180;
+      t.incidentCount=(t.incidentCount||0)+1;
       t.sos={category:input.category,at:now,by:uid,location:located?{lat,lng}:null};
       notify("sos",[...admins,...crew,...families]);
       break;

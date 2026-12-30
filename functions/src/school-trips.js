@@ -95,6 +95,10 @@ function handler(db,{auth,HttpsError,now=Date.now}){
         member.phone!==phone||profile?.ownerUid!==schoolId||review?.status!=="approved"||
         review.name!==profile.name||review.administrator!==profile.administrator)deny();
       const trips=school.collection("trips");
+      if(action==="fees"){
+        if(role!=="parent"||(await tx.get(db.doc("school_plans/"+schoolId))).get("finance")===false)deny();
+        return require("./finance").family(tx,school,phone,now());
+      }
       if(action==="schedule" || action==="absence"){
         if(role!=="parent")deny();
         const children=await tx.get(school.collection("students").where("guardian","==",phone));
