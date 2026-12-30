@@ -30,6 +30,25 @@ Verify the sending domain in [Resend](https://resend.com/docs/api-reference/emai
 
 Under Reports, the verified school owner can select weekly, monthly or off. Use an opted-in staging account for a delivery test. Check the acceptedId on report_schedules against the email provider log. Acceptance is not proof of inbox delivery. No real payment or message is needed to run the automated tests.
 
+### Safiri production sender
+
+For project `gen-lang-client-0802338314`, set these two entries in the ignored file `functions/.env.gen-lang-client-0802338314`. Preserve any other entries.
+
+```dotenv
+REPORT_MAIL_MODE=resend
+REPORT_FROM=reports@safiri.veritasglobaladvisory.org
+```
+
+Keep `REPORT_MAIL_TOKEN` in Google Secret Manager. The verified sending domain is `safiri.veritasglobaladvisory.org`. Use a Resend key restricted to sending for that domain. Leave the website, incoming mail and other senders unchanged.
+
+After changing the sender or rotating the key, run this from the repository root with the functions dependencies installed.
+
+```sh
+firebase deploy --only functions:schoolSummaries --project gen-lang-client-0802338314
+```
+
+Confirm that `firebase-schedule-schoolSummaries-europe-west1` is enabled in Cloud Scheduler with `0 7 * * *` and `Africa/Nairobi`. The daily job checks which summaries are due. Weekly summaries cover the previous week on Monday. Monthly summaries cover the previous month on the first. The separate `schoolFleet` callable handles administrator preferences. Review its other operations before deploying changes to it.
+
 ## Verification
 
 Run the functions test suite and Firestore emulator with fake HTTP responses. The emulator exercises duplicate notifications through the production code path with no external network calls. The dashboard tests cover exact matches, duplicate statement lines, foreign currency and incorrect amounts. Test physical devices and real provider sandboxes separately before deployment.
