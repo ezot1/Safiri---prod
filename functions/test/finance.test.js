@@ -28,3 +28,16 @@ test("period reports count refunds, fuel, absent students and incidents without 
   assert.deepEqual([r.months[0].fees,r.months[0].refunds,r.months[0].fuel,r.months[0].incidents,r.months[0].absent],[0,100,700,2,1]);
   assert.ok(!JSON.stringify(r).includes("Secret"));
 });
+test("only the current verified owner gets weekly or monthly summaries",()=>{
+  const {period,permitted}=require("../src/report-mail");
+  const time=Date.parse("2027-02-01T04:00:00Z");
+  assert.deepEqual(period(time,"weekly"),{from:"2027-01-25",until:"2027-01-31"});
+  assert.deepEqual(period(time,"monthly"),{from:"2027-01-01",until:"2027-01-31"});
+  assert.equal(period(time+DAY,"weekly"),null);
+  const user={uid:"first",email:"a@example.org",emailVerified:true};
+  const profile={name:"School",ownerUid:"first",administrator:"Admin"};
+  const review={...profile,status:"approved"};
+  const ok=patch=>permitted({...user,...patch},{email:user.email},review,profile);
+  assert.ok(ok({}));
+  for(const patch of [{uid:"other"},{disabled:true},{emailVerified:false},{email:"b@example.org"}])assert.equal(ok(patch),false);
+});

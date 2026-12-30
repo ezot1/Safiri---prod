@@ -182,6 +182,8 @@ function reportsPage(data,r,dates){
   return card("Report period",form("reports",field("from","From","date",'value="'+dates.from+'"')+
     field("until","Until","date",'value="'+dates.until+'"'),"Apply dates")+
     '<div class="item row">'+button("Excel workbook","workbook")+button("Print or save PDF","print")+"</div>")+
+    card("School email summary",'<p>Schedule · '+esc(r.frequency||"off")+'. Only your verified administrator email can receive this summary. Delivery requires the email service.</p>'+
+      form("scheduleReport",select("frequency","Frequency",options(["off","weekly","monthly"])),"Save schedule"))+
     card("Monthly trends",'<p>Amounts in KES. Late counts use reported delays. Messages count retained parent messages.</p>'+reportGrid(r.months))+
     card("Drivers",reportGrid(r.drivers.map(tripMetrics)))+
     card("Routes",reportGrid(r.routes.map(tripMetrics)))+card("Trip history",reportGrid(r.history))+
@@ -222,7 +224,7 @@ function platformView(data){
 export function mount(api,{columns,template,parseFile,exportReport,platform=false}){
   let book,report,dates;
   async function extras(){
-    dates??={from:data.today.slice(0,7)+"01",until:data.today};
+    dates??={from:data.today.slice(0,7)+"-01",until:data.today};
     if(page==="Finance")book=data.plan?.finance===false?null:await api({action:"finance"});
     if(page==="Reports")report=await api({action:"reports",...dates});
   }

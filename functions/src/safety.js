@@ -182,3 +182,12 @@ exports.trackerPosition = onCall(
     auth:require("firebase-admin/auth").getAuth(), HttpsError
   })
 );
+
+exports.transportSettlement=onDocumentCreated({
+  document:"verified_transport_settlements/{event}",database:DATABASE_ID,region:"europe-west1",
+  retry:true,maxInstances:5
+},event=>require("./settlements").settle(database,event.data.ref));
+
+exports.schoolSummaries=require("firebase-functions/v2/scheduler").onSchedule({
+  schedule:"0 7 * * *",timeZone:"Africa/Nairobi",region:"europe-west1",maxInstances:1
+},async()=>require("./report-mail").scheduled(database,require("firebase-admin/auth").getAuth()));

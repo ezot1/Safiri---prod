@@ -29,7 +29,7 @@ await click(tab);
 assert.equal(await p.locator('h1#title').textContent(),tab);
 assert.equal(await p.evaluate(()=>document.body.scrollWidth<=innerWidth),true,tab+width);
 if(tab==='Finance')await p.getByText('KES 700',{exact:true}).waitFor();
-if(tab==='Reports')await p.getByText('Monthly trends',{exact:true}).waitFor();
+if(tab==='Reports'){await p.getByText('Monthly trends',{exact:true}).waitFor();assert.equal(await p.locator('input[name=from]').inputValue(),"2027-01-01");}
 if(tab==='Dispatch'){
 await p.getByLabel('Sample student · X1').check();
 await p.getByLabel('Mapped stop').selectOption('gate');

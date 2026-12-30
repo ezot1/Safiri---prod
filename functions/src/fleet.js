@@ -53,6 +53,15 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
     const billing=require("./finance");
     const account=db.doc("school_plans/"+uid);
     const plan=billing.subscription((await tx.get(account)).data(),now());
+    if(action==="scheduleReport"){
+      check(["off","weekly","monthly"].includes(input.frequency),"Select a frequency.");
+      check(input.frequency==="off"||(!plan.restricted&&(!review.email||review.email===user.email)),"Recheck the verified school email.");
+      const ref=db.doc("report_schedules/"+uid);
+      if(input.frequency==="off")tx.delete(ref);
+      else tx.set(ref,{email:user.email,frequency:input.frequency},{merge:true});
+      audit(uid);
+      return {};
+    }
     if(action==="requestRenewal"){
       check(plan.end&&[30,90,120,365].includes(input.days),"Select a renewal duration.");
       tx.update(account,{renewal:input.days});
@@ -67,7 +76,9 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
     }
     if(["reports","addCost"].includes(action)){
       if(action==="addCost")check(plan.finance&&!plan.restricted,"Cost entry unavailable.");
-      return require("./reports").schoolReports({tx,collection,check,read,input,today,audit,plan});
+      const result=await require("./reports").schoolReports({tx,collection,check,read,input,today,audit,plan});
+      if(action==="reports")result.frequency=(await tx.get(db.doc("report_schedules/"+uid))).get("frequency")||"off";
+      return result;
     }
     const roster = async row => (await tx.get(access(kind.slice(0,-1), row.phone))).data();
     if (action === "preview" || action === "import") {

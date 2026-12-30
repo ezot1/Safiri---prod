@@ -1375,6 +1375,62 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     assert.equal(result.summary.unreconciled,2);
     assert.equal((await call(second,"finance")).entries.length,0);
 
+    const {settle}=require("./functions/src/settlements");
+    const inbox=db.collection("verified_transport_settlements");
+    const delayed={schoolId:first,invoice,amount:1000,channel:"bank",reference:"LATER0001",kind:"payment"};
+    const callback=async(id,data)=>{
+      const ref=inbox.doc(id);
+      await ref.set(data);
+      await settle(db,ref,clock);
+      return (await ref.get()).data();
+    };
+    await callback("unverified",delayed);
+    assert.equal((await call(first,"finance")).summary.balance,1000);
+    const verified={...delayed,status:"verified"};
+    const posted=await callback("delayed",verified);
+    assert.equal(posted.status,"posted");
+    assert.equal((await callback("repeated",verified)).receipt,posted.receipt);
+    assert.equal((await callback("conflict",{...verified,amount:2000})).status,"review");
+    assert.equal((await callback("other",{...verified,schoolId:second})).status,"review");
+    assert.equal((await call(first,"finance")).summary.balance,0);
+    const cost={bus:crew.bus,kind:"fuel",amount:2250,reference:"FUEL01",date:"2027-02-01"};
+    await call(first,"addCost",cost);
+    await assert.rejects(call(first,"addCost",cost));
+    const dates={from:"2027-02-01",until:"2027-02-01"};
+    const report=await call(first,"reports",dates);
+    assert.equal(report.months[0].fuel,2250);
+    assert.equal(report.months[0].fees-report.months[0].refunds,4000);
+    assert.equal((await call(second,"reports",dates)).months.length,0);
+    const {sendOne}=require("./functions/src/report-mail");
+    await call(first,"scheduleReport",{frequency:"weekly",email:"other@example.org"});
+    const schedule=db.doc("report_schedules/"+first);
+    const mailbox=[];
+    const send=(email)=>sendOne(db,{getUser:async uid=>({uid,email,emailVerified:true})},schedule,
+      async packet=>mailbox.push(packet),Date.parse("2027-02-08T04:00:00Z"));
+    assert.equal(await send("other@example.org"),false);
+    assert.equal(await send(first+"@example.org"),true);
+    assert.equal(await send(first+"@example.org"),false);
+    assert.equal(mailbox.length,1);
+    assert.ok(!JSON.stringify(mailbox).includes("Student A"));
+    await call(first,"scheduleReport",{frequency:"off"});
+    await assert.rejects(call(first,"platform"));
+    const ownerEmail="info@veritasglobaladvisory.org";
+    const platformApi=require("./functions/src/fleet")(db,{
+      HttpsError:Error,stamp:()=>FieldValue.serverTimestamp(),now:()=>clock,
+      auth:{getUser:async()=>({email:ownerEmail,emailVerified:true,tokensValidAfterTime:"2025-01-01"})}});
+    const control=(action,args={})=>platformApi({auth:{uid:"platform",token:{email:ownerEmail,
+      email_verified:true,auth_time:1800000000}},data:{schoolId:"platform",action,target:first,...args}});
+    const settings={plan:"small",finance:true,suspended:false,grace:14};
+    await control("configurePlan",settings);
+    assert.equal((await call(first,"dashboard")).plan.status,"trial");
+    await call(first,"requestRenewal",{days:90});
+    const term={reference:"TERM0001",amount:5000,discount:20,days:90};
+    await control("renewPlan",term);
+    await assert.rejects(control("renewPlan",{...term,discount:0}));
+    const overview=await control("platform");
+    assert.equal(overview.schools.find(s=>s.id===first).revenue,5000);
+    assert.ok(!JSON.stringify(overview).includes("Student A"));
+    assert.equal((await call(first,"finance")).summary.net,4000);
     await db.doc("schools/"+first+"/stops/gate").set({name:"School gate",order:1,lat:-1.30,lng:36.9,busPlate:""});
     Object.assign(crew,{period:"morning",coordinator:phones.coordinator,headteacher:phones.headteacher,remember:true,
       passengers:[{id:student,stop:"gate",plan:"Return to school with the attendant"}]});
@@ -1434,6 +1490,9 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     const next = await call(first,"dashboard");
     assert.equal(next.trips[0].temporary,true);
     assert.equal(next.buses[0].defaultAttendant,crew.attendant);
+    await control("configurePlan",{...settings,suspended:true});
+    await assert.rejects(call(first,"issueFee",{...invoiceData,term:"Term 2 2027"}));
+    assert.equal((await event("attendant","list")).trips.length,1);
     await event("parent","absence",{student,period:"morning",from:"2027-02-01",until:"2027-02-07",weekly:true});
     assert.equal((await live()),null);
     const request=(await call(first,"dashboard")).absences[0];
