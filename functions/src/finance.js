@@ -83,7 +83,7 @@ async function finance({input,tx,collection,read,check,audit,now,today,plan,uid}
   }
   const refund=action==="refundFee";
   const reference=clean(input.reference,48).toUpperCase();
-  check(["mpesa","bank"].includes(input.channel)&&validRef(reference)&&money(input.amount),
+  check(["mpesa","bank","card"].includes(input.channel)&&validRef(reference)&&money(input.amount),
     "Use a valid statement reference and a positive whole KES amount.");
   const id=key(input.channel,reference),entry=collection("feeEntries").doc(id);
   const prev=(await tx.get(entry)).data();

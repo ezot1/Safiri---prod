@@ -22,9 +22,11 @@ async function settle(db,eventRef,now=Date.now()){
         collection:name=>school.collection(name),input:{action,invoice,amount,channel,reference,original},
         audit:(target,extra)=>tx.create(db.collection("school_audit").doc(),
           {uid:schoolId,actor,action,target,...extra,at:new Date(now)})});
+      if(identifier(event.checkout))tx.update(db.doc("fee_checkouts/"+event.checkout),{status:"posted"});
       tx.update(eventRef,{status:"posted",receipt:result.receipt,duplicate:!!result.duplicate,processed:now});
     }catch(e){
       if(!(e instanceof InvalidSettlement))throw e;
+      if(identifier(event.checkout))tx.update(db.doc("fee_checkouts/"+event.checkout),{status:"review"});
       tx.update(eventRef,{status:"review",reason:e.message,processed:now});
     }
   });

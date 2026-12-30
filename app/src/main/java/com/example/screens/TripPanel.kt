@@ -260,11 +260,16 @@ private fun FamilyFees(school:String,uid:String,revision:Int){
     var open by remember(school,uid){mutableStateOf(false)}
     TextButton(onClick={open=!open}){Text("Transport fees and receipts")}
     if(!open)return
+    var mode by remember(school,uid,revision){mutableStateOf("")}
     var data by remember(school,uid,revision){mutableStateOf<Row?>(null)}
     var error by remember(school,uid,revision){mutableStateOf(false)}
     LaunchedEffect(school,uid,revision){
         try{
-            data=tripApi(mapOf("action" to "fees","role" to "parent","schoolId" to school))
+            val fields=mapOf("action" to "fees","role" to "parent","schoolId" to school)
+            data=tripApi(fields)
+            try{mode=checkoutCall(fields)["mode"] as? String ?: ""}
+            catch(e:CancellationException){throw e}
+            catch(_:Exception){mode=""}
         }catch(e:CancellationException){throw e}
         catch(_:Exception){error=true}
     }
@@ -277,6 +282,9 @@ private fun FamilyFees(school:String,uid:String,revision:Int){
             Text("${bill["status"]} • Due ${bill["due"]}")
             Text("KES ${bill.num("total")} • Paid ${bill.num("paid")} • Balance ${bill.num("balance")}")
             if(bill.num("balance")>0 && bill["reminder"]!=null)Text("School reminder • ${bill["reminder"]}")
+            if(bill.num("balance")>0 && mode in listOf("sandbox","live"))key(bill["id"]){
+                Checkout(school,bill,mode)
+            }
             summary.rows("receipts").filter{it["invoice"]==bill["id"]}.forEach{ entry ->
                 Text("${entry["date"]} • ${entry["channel"]} • KES ${entry.num("amount")}")
                 Text("Receipt ${entry["receipt"]}",style=MaterialTheme.typography.bodySmall)
@@ -284,4 +292,38 @@ private fun FamilyFees(school:String,uid:String,revision:Int){
             HorizontalDivider()
         }
     }
+}
+
+private suspend fun checkoutCall(fields:Payload):Row =
+    com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+        .getHttpsCallable("transportCheckout").call(fields).await().data as Row
+
+@Composable
+private fun Checkout(school:String,bill:Row,mode:String){
+    val scope=rememberCoroutineScope()
+    val context=LocalContext.current
+    val balance=bill.num("balance")
+    var amount by remember(bill["id"],balance){mutableStateOf(balance.toString())}
+    var pending by remember{mutableStateOf(false)}
+    var notice by remember{mutableStateOf("")}
+    OutlinedTextField(value=amount,onValueChange={amount=it.filter(Char::isDigit).take(8)},
+        label={Text("Instalment in KES")},enabled=!pending)
+    val value=amount.toLongOrNull()?:0L
+    Button(enabled=!pending && value in 1L..balance,onClick={
+        pending=true
+        scope.launch{
+            try{
+                val response=checkoutCall(mapOf("schoolId" to school,"role" to "parent","action" to "checkout",
+                    "invoice" to bill["id"].toString(),"amount" to value,"mode" to mode))
+                val uri=Uri.parse(response["url"].toString())
+                val host=if(mode=="sandbox")"cybqa.pesapal.com" else "pay.pesapal.com"
+                check(uri.scheme=="https" && uri.host==host && response["mode"]==mode)
+                context.startActivity(Intent(Intent.ACTION_VIEW,uri))
+                notice=if(mode=="sandbox")"Test only. The balance will stay unchanged." else "Reopen receipts before retrying."
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){notice="Check receipts or contact the school before retrying."}
+            finally{pending=false}
+        }
+    }){Text(if(mode=="sandbox")"Open test checkout" else "Continue to Pesapal • KES $value")}
+    if(notice.isNotEmpty())Text(notice)
 }

@@ -120,6 +120,22 @@ final class Session: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? Auth.auth().signOut()
         verification="";roles=[];loggedIn=false;notice=""
     }
+    func checkout(_ invoice:String? = nil, amount:Int = 0, mode:String = "") async -> String? {
+        guard let school=selected,school.role=="parent" else {return nil}
+        var payload:[String:Any]=["schoolId":school.schoolId,"role":"parent","action":"fees"]
+        if let invoice {
+            payload["action"]="checkout"
+            payload["invoice"]=invoice
+            payload["amount"]=amount
+            payload["mode"]=mode
+        }
+        guard let data=try? await request("transportCheckout",payload),selected?.id==school.id,
+              let response=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let provider=response["mode"] as? String,["sandbox","live"].contains(provider) else {return nil}
+        if invoice==nil {return provider}
+        guard mode==provider else {return nil}
+        return response["url"] as? String
+    }
     func fees() async -> FamilyStatement? {
         guard let school = selected, school.role == "parent" else { return nil }
         let payload = ["action":"fees", "schoolId":school.schoolId, "role":school.role]

@@ -42,23 +42,17 @@ async function sendOne(db,auth,ref,send,now){
       text:[...lines,"Subscription "+plan.status+(plan.end?" until "+plan.end:"")].join("\n")};
   });
   if(!packet)return false;
-  await send(packet);
+  const acceptedId=await send(packet);
   await db.runTransaction(async tx=>{
     const current=(await tx.get(ref)).data();
-    if(current?.email===packet.to)tx.update(ref,{last:packet.until});
+    if(current?.email===packet.to)tx.update(ref,{last:packet.until,acceptedId:typeof acceptedId==="string"?acceptedId:null});
   });
   return true;
 }
 async function scheduled(db,auth,env=process.env,now=Date.now()){
-  const {REPORT_MAIL_URL:url,REPORT_MAIL_TOKEN:token}=env;
-  if(!url||!token||new URL(url).protocol!=="https:")return;
+  const send=require("./sender").sender(env);
+  if(!send)return;
   const rows=await db.collection("report_schedules").where("frequency","in",["weekly","monthly"]).get();
-  const send=async packet=>{
-    const response=await fetch(url,{method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),
-      headers:{"Content-Type":"application/json",Authorization:"Bearer "+token,"Idempotency-Key":packet.id},
-      body:JSON.stringify(packet)});
-    if(!response.ok)throw Error("Mail service rejected request");
-  };
   for(const ref of rows.docs){
     try{await sendOne(db,auth,ref.ref,send,now);}
     catch{console.warn("School summary unavailable");}

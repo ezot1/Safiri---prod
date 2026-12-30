@@ -1356,6 +1356,45 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await assert.rejects(event("driver","fees"));
     await call(first,"remindFee",{invoice});
     await assert.rejects(call(first,"remindFee",{invoice}));
+    const tracking="20270101-0000-4000-8000-123456789012";
+    const config={consumerKey:"fixture",consumerSecret:"fixture",ipnId:tracking,callback:"https://example.org/return"};
+    const env={SAFIRI_PESAPAL_JSON:JSON.stringify({[first]:{...config,mode:"sandbox"}})};
+    let merchantRef,statusCode=1;
+    const fake=async(url,opts)=>{
+      if(url.endsWith("RequestToken"))return Response.json({token:"fake"});
+      assert.equal(opts.headers.Authorization,"Bearer fake");
+      if(url.endsWith("SubmitOrderRequest")){
+        const payload=JSON.parse(opts.body);
+        assert.equal(payload.amount,1500);
+        assert.equal(payload.billing_address.phone_number,phones.parent);
+        assert.ok(!opts.body.includes("Student A"));
+        merchantRef=payload.id;
+        return Response.json({order_tracking_id:tracking,merchant_reference:merchantRef,
+          redirect_url:new URL("/checkout?OrderTrackingId="+tracking,url).href});
+      }
+      assert.ok(url.endsWith("GetTransactionStatus?orderTrackingId="+tracking));
+      return Response.json({order_tracking_id:tracking,merchant_reference:merchantRef,amount:1500,currency:"KES",
+        status_code:statusCode,confirmation_code:"GATEWAY0001",payment_method:"MPESA"});
+    };
+    const payApi=require("./functions/src/school-trips").handler(db,{HttpsError:Error,now:()=>clock,
+      auth:{getUser:async uid=>({phoneNumber:phones[uid.replace("User","")],tokensValidAfterTime:"2025-01-01"})},
+      payments:env,requestHttp:fake});
+    const checkout=(role,more={})=>payApi({auth:{uid:role+"User",token:{phone_number:phones[role],
+      firebase:{sign_in_provider:"phone"},auth_time:1800000000}},
+      data:{schoolId:first,role,action:"checkout",invoice,amount:1500,mode:"sandbox",...more}});
+    await assert.rejects(checkout("driver"));
+    await assert.rejects(checkout("parent",{schoolId:second}));
+    await assert.rejects(checkout("parent",{amount:1501}));
+    await assert.rejects(checkout("parent",{mode:"live"}));
+    const {verify}=require("./functions/src/checkout");
+    assert.equal((await checkout("parent")).mode,"sandbox");
+    const testId=merchantRef;
+    await checkout("parent");
+    assert.equal(merchantRef,testId);
+    await verify(db,merchantRef,tracking,env,fake);
+    assert.equal((await db.doc("fee_checkouts/"+merchantRef).get()).get("status"),"testComplete");
+    assert.equal((await db.collection("verified_transport_settlements").get()).size,0);
+    assert.equal((await call(first,"finance")).summary.balance,1500);
     const bank={invoice,amount:1500,channel:"bank",reference:"BANK0001"};
     const race=await Promise.allSettled([call(first,"payFee",bank),call(first,"payFee",{...bank,reference:"BANK0002"})]);
     assert.equal(race.filter(r=>r.status==="fulfilled").length,1);
@@ -1490,6 +1529,23 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     const next = await call(first,"dashboard");
     assert.equal(next.trips[0].temporary,true);
     assert.equal(next.buses[0].defaultAttendant,crew.attendant);
+    const newBill=await call(first,"issueFee",{...invoiceData,term:"Test gateway",amount:1500});
+    env.SAFIRI_PESAPAL_JSON=JSON.stringify({[first]:{...config,mode:"live"}});
+    await assert.rejects(checkout("parent",{mode:"live",invoice:newBill.id}));
+    env.SAFIRI_ENABLE_LIVE="yes";
+    await checkout("parent",{mode:"live",invoice:newBill.id});
+    statusCode=0;
+    await verify(db,merchantRef,tracking,env,fake);
+    const pendingRef=db.doc("fee_checkouts/"+merchantRef);
+    assert.equal((await pendingRef.get()).get("status"),"created");
+    statusCode=1;
+    await Promise.all([verify(db,merchantRef,tracking,env,fake),verify(db,merchantRef,tracking,env,fake)]);
+    const events=await inbox.where("checkout","==",merchantRef).get();
+    assert.equal(events.size,1);
+    await settle(db,events.docs[0].ref,clock);
+    await verify(db,merchantRef,tracking,env,fake);
+    assert.equal((await pendingRef.get()).get("status"),"posted");
+    assert.equal((await call(first,"finance")).summary.net,5500);
     await control("configurePlan",{...settings,suspended:true});
     await assert.rejects(call(first,"issueFee",{...invoiceData,term:"Term 2 2027"}));
     assert.equal((await event("attendant","list")).trips.length,0);
@@ -1506,7 +1562,7 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
 
 test("clients cannot forge provider settlements, subscription changes, mail routes or transport receipts",async()=>{
   const school=newSchoolUser("schoolA");
-  for(const path of ["verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
+  for(const path of ["fee_checkouts/demo","fee_checkout_locks/demo","verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
       "report_schedules/schoolA","schools/schoolA/feeEntries/demo","schools/schoolA/fees/demo","schools/schoolA/costs/demo"]){
     await assertFails(school.doc(path).set({status:"verified",amount:100,email:"somebody@example.org"}));
     await assertFails(school.doc(path).get());
