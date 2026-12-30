@@ -1492,7 +1492,10 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     assert.equal(next.buses[0].defaultAttendant,crew.attendant);
     await control("configurePlan",{...settings,suspended:true});
     await assert.rejects(call(first,"issueFee",{...invoiceData,term:"Term 2 2027"}));
+    assert.equal((await event("attendant","list")).trips.length,0);
+    phones.attendant="254700000003";
     assert.equal((await event("attendant","list")).trips.length,1);
+    assert.equal((await event("driver","list")).trips.length,1);
     await event("parent","absence",{student,period:"morning",from:"2027-02-01",until:"2027-02-07",weekly:true});
     assert.equal((await live()),null);
     const request=(await call(first,"dashboard")).absences[0];
