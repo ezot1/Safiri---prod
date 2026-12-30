@@ -1340,6 +1340,136 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await assert.rejects(call(first,"dispatch",crew),/failed-precondition/);
     await upload("licence","2027-06-01");
     const student=snap.students[0].id;
+    const invoiceData={student,term:"Term 1 2027",amount:4000,due:"2027-02-10"};
+    const {id:invoice}=await call(first,"issueFee",invoiceData);
+    await assert.rejects(call(first,"issueFee",invoiceData));
+    await assert.rejects(call(second,"issueFee",invoiceData));
+    const payment={invoice,amount:2500,channel:"mpesa",reference:"TESTMPESA01"};
+    await assert.rejects(call(second,"payFee",payment));
+    const receipts=await Promise.all([call(first,"payFee",payment),call(first,"payFee",payment)]);
+    assert.equal(receipts[0].receipt,receipts[1].receipt);
+    await assert.rejects(call(first,"payFee",{...payment,amount:500}));
+    const part=await event("parent","fees");
+    assert.equal(part.invoices[0].balance,1500);
+    assert.equal(part.receipts.length,1);
+    assert.equal(part.receipts[0].reference,undefined);
+    await assert.rejects(event("driver","fees"));
+    await call(first,"remindFee",{invoice});
+    await assert.rejects(call(first,"remindFee",{invoice}));
+    const tracking="20270101-0000-4000-8000-123456789012";
+    const config={consumerKey:"fixture",consumerSecret:"fixture",ipnId:tracking,callback:"https://example.org/return"};
+    const env={SAFIRI_PESAPAL_JSON:JSON.stringify({[first]:{...config,mode:"sandbox"}})};
+    let merchantRef,statusCode=1;
+    const fake=async(url,opts)=>{
+      if(url.endsWith("RequestToken"))return Response.json({token:"fake"});
+      assert.equal(opts.headers.Authorization,"Bearer fake");
+      if(url.endsWith("SubmitOrderRequest")){
+        const payload=JSON.parse(opts.body);
+        assert.equal(payload.amount,1500);
+        assert.equal(payload.billing_address.phone_number,phones.parent);
+        assert.ok(!opts.body.includes("Student A"));
+        merchantRef=payload.id;
+        return Response.json({order_tracking_id:tracking,merchant_reference:merchantRef,
+          redirect_url:new URL("/checkout?OrderTrackingId="+tracking,url).href});
+      }
+      assert.ok(url.endsWith("GetTransactionStatus?orderTrackingId="+tracking));
+      return Response.json({order_tracking_id:tracking,merchant_reference:merchantRef,amount:1500,currency:"KES",
+        status_code:statusCode,confirmation_code:"GATEWAY0001",payment_method:"MPESA"});
+    };
+    const payApi=require("./functions/src/school-trips").handler(db,{HttpsError:Error,now:()=>clock,
+      auth:{getUser:async uid=>({phoneNumber:phones[uid.replace("User","")],tokensValidAfterTime:"2025-01-01"})},
+      payments:env,requestHttp:fake});
+    const checkout=(role,more={})=>payApi({auth:{uid:role+"User",token:{phone_number:phones[role],
+      firebase:{sign_in_provider:"phone"},auth_time:1800000000}},
+      data:{schoolId:first,role,action:"checkout",invoice,amount:1500,mode:"sandbox",...more}});
+    await assert.rejects(checkout("driver"));
+    await assert.rejects(checkout("parent",{schoolId:second}));
+    await assert.rejects(checkout("parent",{amount:1501}));
+    await assert.rejects(checkout("parent",{mode:"live"}));
+    const {verify}=require("./functions/src/checkout");
+    assert.equal((await checkout("parent")).mode,"sandbox");
+    const testId=merchantRef;
+    await checkout("parent");
+    assert.equal(merchantRef,testId);
+    await verify(db,merchantRef,tracking,env,fake);
+    assert.equal((await db.doc("fee_checkouts/"+merchantRef).get()).get("status"),"testComplete");
+    assert.equal((await db.collection("verified_transport_settlements").get()).size,0);
+    assert.equal((await call(first,"finance")).summary.balance,1500);
+    const bank={invoice,amount:1500,channel:"bank",reference:"BANK0001"};
+    const race=await Promise.allSettled([call(first,"payFee",bank),call(first,"payFee",{...bank,reference:"BANK0002"})]);
+    assert.equal(race.filter(r=>r.status==="fulfilled").length,1);
+    const paid=await call(first,"finance");
+    assert.equal(paid.summary.balance,0);
+    const original=paid.entries.find(e=>e.channel==="mpesa").id;
+    await assert.rejects(call(first,"reconcile",{entry:original,reference:payment.reference,amount:4000}));
+    await call(first,"reconcile",{entry:original,reference:payment.reference,amount:2500});
+    const refund={...payment,original,amount:1000,reference:"RETURN01"};
+    await call(first,"refundFee",refund);
+    await call(first,"refundFee",refund);
+    await assert.rejects(call(first,"refundFee",{...refund,reference:"RETURN02",amount:2000}));
+    const result=await call(first,"finance");
+    assert.equal(result.summary.balance,1000);
+    assert.equal(result.summary.net,3000);
+    assert.equal(result.summary.discrepancies,0);
+    assert.equal(result.summary.unreconciled,2);
+    assert.equal((await call(second,"finance")).entries.length,0);
+
+    const {settle}=require("./functions/src/settlements");
+    const inbox=db.collection("verified_transport_settlements");
+    const delayed={schoolId:first,invoice,amount:1000,channel:"bank",reference:"LATER0001",kind:"payment"};
+    const callback=async(id,data)=>{
+      const ref=inbox.doc(id);
+      await ref.set(data);
+      await settle(db,ref,clock);
+      return (await ref.get()).data();
+    };
+    await callback("unverified",delayed);
+    assert.equal((await call(first,"finance")).summary.balance,1000);
+    const verified={...delayed,status:"verified"};
+    const posted=await callback("delayed",verified);
+    assert.equal(posted.status,"posted");
+    assert.equal((await callback("repeated",verified)).receipt,posted.receipt);
+    assert.equal((await callback("conflict",{...verified,amount:2000})).status,"review");
+    assert.equal((await callback("other",{...verified,schoolId:second})).status,"review");
+    assert.equal((await call(first,"finance")).summary.balance,0);
+    const cost={bus:crew.bus,kind:"fuel",amount:2250,reference:"FUEL01",date:"2027-02-01"};
+    await call(first,"addCost",cost);
+    await assert.rejects(call(first,"addCost",cost));
+    const dates={from:"2027-02-01",until:"2027-02-01"};
+    const report=await call(first,"reports",dates);
+    assert.equal(report.months[0].fuel,2250);
+    assert.equal(report.months[0].fees-report.months[0].refunds,4000);
+    assert.equal((await call(second,"reports",dates)).months.length,0);
+    const {sendOne}=require("./functions/src/report-mail");
+    await call(first,"scheduleReport",{frequency:"weekly",email:"other@example.org"});
+    const schedule=db.doc("report_schedules/"+first);
+    const mailbox=[];
+    const send=(email)=>sendOne(db,{getUser:async uid=>({uid,email,emailVerified:true})},schedule,
+      async packet=>mailbox.push(packet),Date.parse("2027-02-08T04:00:00Z"));
+    assert.equal(await send("other@example.org"),false);
+    assert.equal(await send(first+"@example.org"),true);
+    assert.equal(await send(first+"@example.org"),false);
+    assert.equal(mailbox.length,1);
+    assert.ok(!JSON.stringify(mailbox).includes("Student A"));
+    await call(first,"scheduleReport",{frequency:"off"});
+    await assert.rejects(call(first,"platform"));
+    const ownerEmail="info@veritasglobaladvisory.org";
+    const platformApi=require("./functions/src/fleet")(db,{
+      HttpsError:Error,stamp:()=>FieldValue.serverTimestamp(),now:()=>clock,
+      auth:{getUser:async()=>({email:ownerEmail,emailVerified:true,tokensValidAfterTime:"2025-01-01"})}});
+    const control=(action,args={})=>platformApi({auth:{uid:"platform",token:{email:ownerEmail,
+      email_verified:true,auth_time:1800000000}},data:{schoolId:"platform",action,target:first,...args}});
+    const settings={plan:"small",finance:true,suspended:false,grace:14};
+    await control("configurePlan",settings);
+    assert.equal((await call(first,"dashboard")).plan.status,"trial");
+    await call(first,"requestRenewal",{days:90});
+    const term={reference:"TERM0001",amount:5000,discount:20,days:90};
+    await control("renewPlan",term);
+    await assert.rejects(control("renewPlan",{...term,discount:0}));
+    const overview=await control("platform");
+    assert.equal(overview.schools.find(s=>s.id===first).revenue,5000);
+    assert.ok(!JSON.stringify(overview).includes("Student A"));
+    assert.equal((await call(first,"finance")).summary.net,4000);
     await db.doc("schools/"+first+"/stops/gate").set({name:"School gate",order:1,lat:-1.30,lng:36.9,busPlate:""});
     Object.assign(crew,{period:"morning",coordinator:phones.coordinator,headteacher:phones.headteacher,remember:true,
       passengers:[{id:student,stop:"gate",plan:"Return to school with the attendant"}]});
@@ -1399,10 +1529,42 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     const next = await call(first,"dashboard");
     assert.equal(next.trips[0].temporary,true);
     assert.equal(next.buses[0].defaultAttendant,crew.attendant);
+    const newBill=await call(first,"issueFee",{...invoiceData,term:"Test gateway",amount:1500});
+    env.SAFIRI_PESAPAL_JSON=JSON.stringify({[first]:{...config,mode:"live"}});
+    await assert.rejects(checkout("parent",{mode:"live",invoice:newBill.id}));
+    env.SAFIRI_ENABLE_LIVE="yes";
+    await checkout("parent",{mode:"live",invoice:newBill.id});
+    statusCode=0;
+    await verify(db,merchantRef,tracking,env,fake);
+    const pendingRef=db.doc("fee_checkouts/"+merchantRef);
+    assert.equal((await pendingRef.get()).get("status"),"created");
+    statusCode=1;
+    await Promise.all([verify(db,merchantRef,tracking,env,fake),verify(db,merchantRef,tracking,env,fake)]);
+    const events=await inbox.where("checkout","==",merchantRef).get();
+    assert.equal(events.size,1);
+    await settle(db,events.docs[0].ref,clock);
+    await verify(db,merchantRef,tracking,env,fake);
+    assert.equal((await pendingRef.get()).get("status"),"posted");
+    assert.equal((await call(first,"finance")).summary.net,5500);
+    await control("configurePlan",{...settings,suspended:true});
+    await assert.rejects(call(first,"issueFee",{...invoiceData,term:"Term 2 2027"}));
+    assert.equal((await event("attendant","list")).trips.length,0);
+    phones.attendant="254700000003";
+    assert.equal((await event("attendant","list")).trips.length,1);
+    assert.equal((await event("driver","list")).trips.length,1);
     await event("parent","absence",{student,period:"morning",from:"2027-02-01",until:"2027-02-07",weekly:true});
     assert.equal((await live()),null);
     const request=(await call(first,"dashboard")).absences[0];
     await call(first,"ackAbsence",{id:request.id});
     assert.equal((await event("parent","schedule")).absences[0].acknowledged,true);
   } finally { await deleteApp(app); }
+});
+
+test("clients cannot forge provider settlements, subscription changes, mail routes or transport receipts",async()=>{
+  const school=newSchoolUser("schoolA");
+  for(const path of ["fee_checkouts/demo","fee_checkout_locks/demo","verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
+      "report_schedules/schoolA","schools/schoolA/feeEntries/demo","schools/schoolA/fees/demo","schools/schoolA/costs/demo"]){
+    await assertFails(school.doc(path).set({status:"verified",amount:100,email:"somebody@example.org"}));
+    await assertFails(school.doc(path).get());
+  }
 });

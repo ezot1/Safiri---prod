@@ -182,3 +182,46 @@ exports.trackerPosition = onCall(
     auth:require("firebase-admin/auth").getAuth(), HttpsError
   })
 );
+
+exports.transportSettlement=onDocumentCreated({
+  document:"verified_transport_settlements/{event}",database:DATABASE_ID,region:"europe-west1",
+  retry:true,maxInstances:5
+},event=>require("./settlements").settle(database,event.data.ref));
+
+exports.schoolSummaries=require("firebase-functions/v2/scheduler").onSchedule({
+  secrets:["REPORT_MAIL_TOKEN"],schedule:"0 7 * * *",timeZone:"Africa/Nairobi",region:"europe-west1",maxInstances:1
+},async()=>require("./report-mail").scheduled(database,require("firebase-admin/auth").getAuth()));
+
+exports.transportCheckout=onCall({
+  secrets:["SAFIRI_PESAPAL_JSON"],region:"us-central1",enforceAppCheck:true,maxInstances:5
+},require("./school-trips").handler(database,{
+  auth:require("firebase-admin/auth").getAuth(),HttpsError,payments:process.env
+}));
+
+exports.transportNotification=require("firebase-functions/v2/https").onRequest({
+  secrets:["SAFIRI_PESAPAL_JSON"],region:"us-central1",maxInstances:5
+},async(req,res)=>{
+  if(!["GET","POST"].includes(req.method))return res.sendStatus(405);
+  const {OrderTrackingId:id,OrderMerchantReference:ref,OrderNotificationType:type}=
+    (req.method==="GET"?req.query:req.body)||{};
+  if(type!=="IPNCHANGE")return res.sendStatus(400);
+  try{
+    await require("./checkout").verify(database,ref,id,process.env);
+    return res.status(200).json({orderTrackingId:id,orderMerchantReference:ref,orderNotificationType:type,status:200});
+  }catch{return res.status(500).json({status:500});}
+});
+
+exports.transportReturn=require("firebase-functions/v2/https").onRequest({
+  secrets:["SAFIRI_PESAPAL_JSON"],region:"us-central1",maxInstances:5
+},async(req,res)=>{
+  res.set("Cache-Control","no-store");
+  res.set("Referrer-Policy","no-referrer");
+  if(req.method!=="GET")return res.sendStatus(405);
+  const {OrderTrackingId:id,OrderMerchantReference:ref}=req.query;
+  try{
+    await require("./checkout").verify(database,ref,id,process.env);
+    return res.type("text/plain").send("Return to Safiri and reopen receipts to check your balance. A test checkout leaves the balance unchanged.");
+  }catch{
+    return res.status(503).type("text/plain").send("Payment status unavailable. Check Safiri receipts or contact your school before retrying.");
+  }
+});

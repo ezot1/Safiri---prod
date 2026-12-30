@@ -44,3 +44,47 @@ export async function parseFile(file,kind) {
     return Object.fromEntries(fields.map((key,i)=>[key,String(cells[i]??"").trim()]));
   });
 }
+
+export async function exportReport(kind,report){
+  if(kind==="accounting"){
+    const rows=report.entries.map(e=>[e.date,e.invoice,e.receipt,e.channel,e.reference,e.amount,"KES",e.reconciled?"Y":"N"]);
+    const headers=["Date","Invoice","Receipt","Channel","Reference","Amount","Currency","Reconciled"];
+    return new Blob([Papa.unparse([headers,...rows],{escapeFormulae:true})],{type:"text/csv"});
+  }
+  const workbook=new ExcelJS.Workbook();
+  for(const key of ["months","drivers","routes","history","plan"]){
+    const sheet=workbook.addWorksheet(key);
+    const rows=key==="plan"?[report.plan]:report[key];
+    if(!rows.length)continue;
+    const fields=Object.keys(rows[0]);
+    sheet.columns=fields.map(k=>({header:k,key:k,width:22}));
+    for(const row of rows)sheet.addRow(fields.map(k=>row[k]??""));
+    sheet.getRow(1).font={bold:true};
+    sheet.views=[{state:"frozen",ySplit:1}];
+  }
+  return new Blob([await workbook.xlsx.writeBuffer()],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+
+// Inspect a minimized statement locally. Never send a raw bank statement to Firebase.
+export async function matchBank(file,entries){
+  if(!file?.size||file.size>524288)throw Error("Select a CSV under 512 KB.");
+  const csv=Papa.parse(await file.text(),{header:true,skipEmptyLines:"greedy",delimiter:",",
+    transformHeader:s=>s.trim().toLowerCase()});
+  const fields=csv.meta.fields||[];
+  if(csv.errors.length||fields.length!==3||!["reference","amount","currency"].every(k=>fields.includes(k))||
+    !csv.data.length||csv.data.length>500)throw Error("Use reference, amount and currency columns with up to 500 rows.");
+  const seen=new Map(),ledger=new Map(entries.filter(e=>e.channel==="bank").map(e=>[e.reference,e]));
+  const rows=csv.data.map(row=>{
+    const reference=row.reference.trim().toUpperCase();
+    seen.set(reference,(seen.get(reference)||0)+1);
+    if(!/^[A-Z0-9][A-Z0-9_-]{3,47}$/.test(reference)||!/^[-]?[1-9]\d{0,7}(\.00)?$/.test(row.amount.trim())||
+      row.currency.trim().toUpperCase()!=="KES")throw Error("Check bank references and signed whole KES amounts.");
+    return {reference,amount:Number(row.amount)};
+  });
+  return rows.map(row=>{
+    const entry=ledger.get(row.reference);
+    const status=seen.get(row.reference)>1?"Duplicate in file":!entry?"Missing receipt":
+      entry.amount!==row.amount?"Amount differs":entry.reconciled?"Already checked":"Match";
+    return {...row,status,entry:status==="Match"?entry.id:null};
+  });
+}

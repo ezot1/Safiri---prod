@@ -73,7 +73,7 @@ function activeAlerts(t) {
 }
 
 const valid = id=>typeof id==="string" && /^[A-Za-z0-9_-]{1,128}$/.test(id);
-function handler(db,{auth,HttpsError,now=Date.now}){
+function handler(db,{auth,HttpsError,now=Date.now,payments,requestHttp=fetch}){
   return async request=>{
     const {uid,token}=request.auth||{};
     const input=request.data||{};
@@ -86,7 +86,7 @@ function handler(db,{auth,HttpsError,now=Date.now}){
     if(user.disabled||normalizeKenyanPhone(user.phoneNumber)!==phone||
       !Number.isFinite(token.auth_time)||token.auth_time*1000<Date.parse(user.tokensValidAfterTime))deny();
     const school=db.doc("schools/"+schoolId);
-    return db.runTransaction(async tx=>{
+    const response=await db.runTransaction(async tx=>{
       const roster=db.doc("school_roster/"+rosterKey(schoolId,phone,role));
       const member=(await tx.get(roster)).data();
       const profile=(await tx.get(school)).data();
@@ -95,6 +95,19 @@ function handler(db,{auth,HttpsError,now=Date.now}){
         member.phone!==phone||profile?.ownerUid!==schoolId||review?.status!=="approved"||
         review.name!==profile.name||review.administrator!==profile.administrator)deny();
       const trips=school.collection("trips");
+      if(payments){
+        if(role!=="parent"||!["checkout","fees"].includes(action)||
+           (await tx.get(db.doc("school_plans/"+schoolId))).get("finance")===false)deny();
+        const gateway=require("./checkout");
+        const mode=gateway.merchant(payments,schoolId)?.mode||null;
+        if(action==="fees")return {mode};
+        if(!mode||input.mode!==mode)deny();
+        return gateway.reserve({db,tx,school,schoolId,input,uid,phone,deny,now:now(),env:payments});
+      }
+      if(action==="fees"){
+        if(role!=="parent"||(await tx.get(db.doc("school_plans/"+schoolId))).get("finance")===false)deny();
+        return require("./finance").family(tx,school,phone,now());
+      }
       if(action==="schedule" || action==="absence"){
         if(role!=="parent")deny();
         const children=await tx.get(school.collection("students").where("guardian","==",phone));
@@ -173,6 +186,11 @@ function handler(db,{auth,HttpsError,now=Date.now}){
         detail:action==="resolveSOS"?input.detail.trim():null});
       return {saved:true};
     });
+    if(payments&&action==="checkout"){
+      try{return await require("./checkout").begin(db,response,phone,payments,requestHttp);}
+      catch{throw new HttpsError("unavailable","Checkout unavailable. Check your receipts before retrying.");}
+    }
+    return response;
   };
 }
 
