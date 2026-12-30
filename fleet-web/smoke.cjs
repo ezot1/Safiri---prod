@@ -48,6 +48,15 @@ assert.equal(await p.getByText("Save 1 record(s)").count(),0);
 }
 }
 }
+await p.evaluate(()=>{
+  mount(async()=>({schools:[{id:"demo",name:"Pilot",status:"approved",students:10,buses:2,trips:5,revenue:0,
+    subscription:{status:"pilot",finance:true}}],audit:[],checked:1,failures:0}),{platform:true});
+});
+await p.getByText("Platform oversight").waitFor();
+await p.locator("select[name=school]").selectOption("demo");
+for(const category of ["SMS","Maps","Hosting","Maintenance","Support"])await p.locator("input[name="+category+"]").fill("200");
+await click("Calculate cost");
+await p.getByText(/KES 100 per student/).waitFor();
 console.log("OK: 7 panels, 2 sizes, incident acknowledgement, invalid import");
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

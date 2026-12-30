@@ -1500,3 +1500,12 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     assert.equal((await event("parent","schedule")).absences[0].acknowledged,true);
   } finally { await deleteApp(app); }
 });
+
+test("clients cannot forge provider settlements, subscription changes, mail routes or transport receipts",async()=>{
+  const school=newSchoolUser("schoolA");
+  for(const path of ["verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
+      "report_schedules/schoolA","schools/schoolA/feeEntries/demo","schools/schoolA/fees/demo","schools/schoolA/costs/demo"]){
+    await assertFails(school.doc(path).set({status:"verified",amount:100,email:"somebody@example.org"}));
+    await assertFails(school.doc(path).get());
+  }
+});

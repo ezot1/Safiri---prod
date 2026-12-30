@@ -199,6 +199,10 @@ function platformView(data){
   const rows=data.schools;
   const review=data.review;
   let html=card("Platform health",'<p>'+data.checked+' notifications checked in the last 24 hours, up to 501. '+data.failures+' with unavailable channels or recipients.</p><p>Recorded Safiri income · '+kes(rows.reduce((a,s)=>a+s.revenue,0))+'</p>');
+  html+=card("Monthly cost estimate",'<p>Enter the monthly cost for one school in KES. This calculation stays in your browser.</p>'+
+    form("estimate",select("school","School",rows)+["SMS","Maps","Hosting","Maintenance","Support"].map(label=>
+      field(label,label,"number",'min="0" step="0.01" max="10000000"')).join(""),"Calculate cost")+
+    '<p id="estimate" aria-live="polite"></p>');
   if(review?.schoolId){
     html+=card("Verify "+review.name,"<p>"+[review.administrator,review.location,review.phone,review.email].map(esc).join(" · ")+"</p>"+
       '<details><summary>Registration certificate</summary><img alt="School certificate" style="max-width:100%" src="data:image/jpeg;base64,'+esc(review.certificate)+'"></details>'+
@@ -331,6 +335,13 @@ export function mount(api,{columns,template,parseFile,exportReport,platform=fals
     e.preventDefault();
     const f=e.target,action=f.dataset.op, input=Object.fromEntries(new FormData(f));
     run(async()=>{
+      if(action==="estimate"){
+        const row=data.schools.find(s=>s.id===input.school);
+        const total=["SMS","Maps","Hosting","Maintenance","Support"].reduce((n,k)=>n+Math.round(Number(input[k])*100),0)/100;
+        el("estimate").textContent=[kes(total)+" monthly",row.students?kes(total/row.students)+" per student":"",
+          row.buses?kes(total/row.buses)+" per bus":""].filter(Boolean).join(" · ");
+        return;
+      }
       if(action==="configurePlan"||action==="renewPlan"){
         input.target=f.dataset.id;
         if(action==="configurePlan"){
