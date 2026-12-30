@@ -26,7 +26,7 @@ test("match order, KES amount, tracking and receipt before credit",()=>{
   assert.equal(classify(order,{...data,payment_method:"Bank Transfer"}),"bank");
   assert.equal(classify(order,{...data,payment_method:"unrecognised"}),"review");
   assert.equal(classify(order,{...data,status_code:3}),"review");
-  for(const patch of [{currency:"USD"},{amount:1},{order_tracking_id:"wrong"},{merchant_reference:"wrong"},
+  for(const patch of [{currency:"USD"},{amount:1},{amount:[4500]},{order_tracking_id:"wrong"},{merchant_reference:"wrong"},
     {confirmation_code:null},{status_code:null}])assert.throws(()=>classify(order,{...data,...patch}));
   assert.equal(merchant({},"test"),null);
 });

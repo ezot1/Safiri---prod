@@ -64,3 +64,27 @@ export async function exportReport(kind,report){
   }
   return new Blob([await workbook.xlsx.writeBuffer()],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
 }
+
+// Inspect a minimized statement locally. Never send a raw bank statement to Firebase.
+export async function matchBank(file,entries){
+  if(!file?.size||file.size>524288)throw Error("Select a CSV under 512 KB.");
+  const csv=Papa.parse(await file.text(),{header:true,skipEmptyLines:"greedy",delimiter:",",
+    transformHeader:s=>s.trim().toLowerCase()});
+  const fields=csv.meta.fields||[];
+  if(csv.errors.length||fields.length!==3||!["reference","amount","currency"].every(k=>fields.includes(k))||
+    !csv.data.length||csv.data.length>500)throw Error("Use reference, amount and currency columns with up to 500 rows.");
+  const seen=new Map(),ledger=new Map(entries.filter(e=>e.channel==="bank").map(e=>[e.reference,e]));
+  const rows=csv.data.map(row=>{
+    const reference=row.reference.trim().toUpperCase();
+    seen.set(reference,(seen.get(reference)||0)+1);
+    if(!/^[A-Z0-9][A-Z0-9_-]{3,47}$/.test(reference)||!/^[-]?[1-9]\d{0,7}(\.00)?$/.test(row.amount.trim())||
+      row.currency.trim().toUpperCase()!=="KES")throw Error("Check bank references and signed whole KES amounts.");
+    return {reference,amount:Number(row.amount)};
+  });
+  return rows.map(row=>{
+    const entry=ledger.get(row.reference);
+    const status=seen.get(row.reference)>1?"Duplicate in file":!entry?"Missing receipt":
+      entry.amount!==row.amount?"Amount differs":entry.reconciled?"Already checked":"Match";
+    return {...row,status,entry:status==="Match"?entry.id:null};
+  });
+}

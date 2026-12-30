@@ -22,7 +22,7 @@ async function api(m,path,payload,request){
       body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(12000)});
     ensure(response.ok);
     const result=await response.json();
-    ensure(result&&!result.error);
+    ensure(result&&!result.error&&(result.status==null||String(result.status)==="200"));
     return result;
   }
   const auth=await call("/Auth/RequestToken",{consumer_key:m.consumerKey,consumer_secret:m.consumerSecret});
@@ -74,7 +74,7 @@ function classify(order,data){
   if(data.status_code===0)return "pending";
   if(data.status_code===2)return "failed";
   if(data.status_code===3)return "review";
-  ensure(data.status_code===1&&data.currency==="KES"&&Number(data.amount)===order.amount&&
+  ensure(data.status_code===1&&data.currency==="KES"&&typeof data.amount==="number"&&data.amount===order.amount&&
     typeof data.confirmation_code==="string"&&validRef(data.confirmation_code.toUpperCase()));
   const method=String(data.payment_method).toUpperCase().replace(/[ -]/g,"");
   if(["MPESA","SAFARICOM","SAFARICOMMPESA"].includes(method))return "mpesa";

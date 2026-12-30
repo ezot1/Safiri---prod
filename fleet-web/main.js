@@ -4,7 +4,7 @@ import {getAuth, onAuthStateChanged, signInWithEmailAndPassword, GoogleAuthProvi
   signInWithPopup, signOut, setPersistence, browserSessionPersistence} from "firebase/auth";
 import {getFunctions, httpsCallable} from "firebase/functions";
 import {mount} from "./workspace.js";
-import {columns,parseFile,template,exportReport} from "./sheets.js";
+import {columns,parseFile,template,matchBank,exportReport} from "./sheets.js";
 
 const el = id => document.getElementById(id);
 const form=el("login");
@@ -46,7 +46,7 @@ async function boot(){
         }
         throw Error(e.code==="functions/failed-precondition"?e.message:"School service unavailable. Refresh and try again.");
       }
-    },{columns,parseFile,template,exportReport,platform});
+    },{columns,parseFile,template,matchBank,exportReport,platform});
   });
   const toggle=disabled=>{form.querySelector("button").disabled=el("google").disabled=disabled;};
   async function login(action){

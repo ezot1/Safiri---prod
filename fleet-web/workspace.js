@@ -168,6 +168,9 @@ function financePage(data,book){
     card("Invoices",table(["Student","Term","Due","KES","Paid","Balance","Status","Reminder"],
       invoices.map(i=>[i.name,i.term,i.due,i.total,i.paid,i.balance,i.status,i.reminder||""]))+
       form("remindFee",select("invoice","Unpaid invoice",bills.filter(i=>i.balance)),"Show reminder in parent app"))+
+    card("Bank statement check",'<p>Use a CSV with only reference, amount and currency. Match posted bank receipts in KES. The file stays on this device.</p>'+
+      form("bankFile",field("file","Statement CSV","file",'accept=".csv"'),"Preview matches")+
+      '<div id="bankReview" aria-live="polite"></div>')+
     card("Receipts and refunds",'<p>'+s.unreconciled+' unchecked entries · '+s.discrepancies+' ledger discrepancies</p>'+
       table(["Receipt","Date","Invoice","Channel","Reference","Signed KES","Checked"],entries.map(e=>
         [e.receipt,e.date,e.invoice,e.channel,e.reference,e.amount,e.reconciled?"Yes":"No"]))+
@@ -225,8 +228,8 @@ function platformView(data){
   return html+card("Recent audit activity",table(["Time","School ID","Action"],data.audit.map(r=>[new Date(r.at).toLocaleString("en-KE",{timeZone:"Africa/Nairobi"}),r.school,r.action])));
 }
 
-export function mount(api,{columns,template,parseFile,exportReport,platform=false}){
-  let book,report,dates;
+export function mount(api,{columns,template,parseFile,matchBank,exportReport,platform=false}){
+  let book,report,dates,bankMatches=[];
   async function extras(){
     dates??={from:data.today.slice(0,7)+"-01",until:data.today};
     if(page==="Finance")book=data.plan?.finance===false?null:await api({action:"finance"});
@@ -239,6 +242,7 @@ export function mount(api,{columns,template,parseFile,exportReport,platform=fals
     el("status").className=bad?"bad":"good";
   }
   function draw(){
+    bankMatches=[];
     dirty=false;
     pending=null;
     if(platform){
@@ -311,6 +315,7 @@ export function mount(api,{columns,template,parseFile,exportReport,platform=fals
   };
   view.onchange=e=>{
     const f=e.target.form;
+    if(f?.dataset.op==="bankFile"){bankMatches=[];el("bankReview").replaceChildren();}
     if(e.target.name==="rider"){
       const label=e.target.closest(".rider").lastElementChild;
       label.hidden=!e.target.checked;
@@ -335,6 +340,14 @@ export function mount(api,{columns,template,parseFile,exportReport,platform=fals
     e.preventDefault();
     const f=e.target,action=f.dataset.op, input=Object.fromEntries(new FormData(f));
     run(async()=>{
+      if(action==="bankFile"){
+        const rows=await matchBank(input.file,book.entries);
+        if(!active)return;
+        bankMatches=rows.filter(row=>row.entry);
+        el("bankReview").innerHTML=table(["Reference","Signed KES","Result"],rows.map(r=>[r.reference,r.amount,r.status]))+
+          (bankMatches.length?button("Reconcile "+bankMatches.length+" matches","confirmBank"):"");
+        return;
+      }
       if(action==="estimate"){
         const row=data.schools.find(s=>s.id===input.school);
         const total=["SMS","Maps","Hosting","Maintenance","Support"].reduce((n,k)=>n+Math.round(Number(input[k])*100),0)/100;
@@ -405,6 +418,17 @@ export function mount(api,{columns,template,parseFile,exportReport,platform=fals
       if(platform&&["approved","rejected"].includes(action)){
         if(confirm("Mark "+data.review.name+" as "+action+"?"))
           await commit({action:"decide",decision:action,version:data.review.version,schoolId:data.review.schoolId});
+        return;
+      }
+      if(action==="confirmBank"){
+        if(!bankMatches.length||!confirm("Confirm the matched receipts against this statement?"))return;
+        let count=0;
+        for(const {reference,entry,amount} of bankMatches){
+          if(!active)return;
+          try{await api({action:"reconcile",entry,amount,reference});count++;}
+          catch{throw Error(count+" matched before processing stopped. Refresh and check remaining items.");}
+        }
+        await load(count+" bank receipts matched. ");
         return;
       }
       if(action==="print"){window.print();return;}

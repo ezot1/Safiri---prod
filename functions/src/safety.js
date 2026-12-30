@@ -210,3 +210,18 @@ exports.transportNotification=require("firebase-functions/v2/https").onRequest({
     return res.status(200).json({orderTrackingId:id,orderMerchantReference:ref,orderNotificationType:type,status:200});
   }catch{return res.status(500).json({status:500});}
 });
+
+exports.transportReturn=require("firebase-functions/v2/https").onRequest({
+  secrets:["SAFIRI_PESAPAL_JSON"],region:"us-central1",maxInstances:5
+},async(req,res)=>{
+  res.set("Cache-Control","no-store");
+  res.set("Referrer-Policy","no-referrer");
+  if(req.method!=="GET")return res.sendStatus(405);
+  const {OrderTrackingId:id,OrderMerchantReference:ref}=req.query;
+  try{
+    await require("./checkout").verify(database,ref,id,process.env);
+    return res.type("text/plain").send("Return to Safiri and reopen receipts to check your balance. A test checkout leaves the balance unchanged.");
+  }catch{
+    return res.status(503).type("text/plain").send("Payment status unavailable. Check Safiri receipts or contact your school before retrying.");
+  }
+});
