@@ -1466,6 +1466,20 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     const term={reference:"TERM0001",amount:5000,discount:20,days:90};
     await control("renewPlan",term);
     await assert.rejects(control("renewPlan",{...term,discount:0}));
+    const build="testbuild001";
+    await assert.rejects(call(first,"candidate",{build}));
+    const candidate=await control("candidate",{build});
+    assert.equal(candidate.complete,false);
+    const evidence={build,phase:1,revision:0,gate:"Android parent",device:"Synthetic device",result:"blocked",proof:"Fixture only",defect:"No hardware"};
+    await control("evidence",evidence);
+    await assert.rejects(control("evidence",evidence));
+    await assert.rejects(control("signPhase",{build,phase:1,revision:1}));
+    const from="2027-02-01";
+    await call(first,"pilotWindow",{from,until:"2027-02-07",baselineCalls:10,baselineTrips:100});
+    await call(first,"pilotCalls",{from,calls:0});
+    await call(first,"pilotSms",{from,phone:phones.parent,confirmed:true});
+    await assert.rejects(call(second,"pilotCalls",{from,calls:5}));
+    await assert.rejects(call(first,"pilotSummary",{target:second}));
     const overview=await control("platform");
     assert.equal(overview.schools.find(s=>s.id===first).revenue,5000);
     assert.ok(!JSON.stringify(overview).includes("Student A"));
@@ -1506,6 +1520,13 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await deadlines(db,++clock);
     assert.equal((await event("headteacher","list")).trips[0].alerts[0].type,"follow_plan");
     await event("attendant","endCheck",{trip});
+    const incomplete=await control("pilotSummary");
+    assert.equal(incomplete.summary.unresolved,1);
+    assert.equal(incomplete.summary.adoption.numerator,1);
+    assert.equal(incomplete.summary.app,1);
+    assert.equal(incomplete.summary.sms,1);
+    assert.ok(!JSON.stringify(incomplete).includes(phones.parent));
+    assert.ok(!JSON.stringify(incomplete).includes("Student A"));
     await event("attendant","missing",{trip,student,version:3});
     for(const role of ["coordinator","headteacher"])
       assert.ok((await event(role,"list")).trips[0].alerts.some(a=>a.type==="missing_child"));
@@ -1522,6 +1543,10 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
     await call(first,"resolve",{id:issue.id,resolution:"Checked and repaired"});
     await call(first,"update",{id:active.id,delay:5});
     await call(first,"finish",{id:active.id});
+    const {summary:measured}=await call(first,"pilot");
+    assert.equal(measured.accountability.value,100);
+    assert.equal(measured.accuracy.value,100);
+    assert.equal(measured.enquiries.value,100);
     await call(first,"import",{kind:"attendants",rows:[{name:"Replacement",phone:"0700000003"}]});
     await bind("attendant","254700000003");
     const substitute = (await call(first,"dashboard")).attendants.find(a=>a.id!==crew.attendant);
@@ -1562,7 +1587,7 @@ test("schoolFleet isolates identical rosters and serializes competing dispatches
 
 test("clients cannot forge provider settlements, subscription changes, mail routes or transport receipts",async()=>{
   const school=newSchoolUser("schoolA");
-  for(const path of ["fee_checkouts/demo","fee_checkout_locks/demo","verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
+  for(const path of ["release_candidates/testbuild001","schools/schoolA/operations/pilot","fee_checkouts/demo","fee_checkout_locks/demo","verified_transport_settlements/demo","school_plans/schoolA","plan_receipts/demo",
       "report_schedules/schoolA","schools/schoolA/feeEntries/demo","schools/schoolA/fees/demo","schools/schoolA/costs/demo"]){
     await assertFails(school.doc(path).set({status:"verified",amount:100,email:"somebody@example.org"}));
     await assertFails(school.doc(path).get());

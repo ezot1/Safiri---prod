@@ -138,6 +138,15 @@ function handler(db,{auth,HttpsError,now=Date.now,payments,requestHttp=fetch}){
       }
       if(action==="list"){
         const result=await tx.get(trips.where("state","==","active"));
+        if(role==="parent"){
+          const id=require("./pilot").household(schoolId,phone);
+          const today=require("./fleet-policy").day(now());
+          for(const doc of result.docs){
+            const t=doc.data();
+            if(t.measuring&&t.date===today&&t.students?.some(s=>s.guardian===phone&&tracking.active(s))&&
+              !t.pilotViews?.includes(id))tx.update(doc.ref,{pilotViews:[...(t.pilotViews||[]),id]});
+          }
+        }
         if(typeof input.device==="string" && input.device.length>=40 && input.device.length<=4096 &&
             input.device!==member.device)tx.update(roster,{device:input.device});
         return {trips:result.docs.map(d=>({...d.data(),id:d.id})).filter(t=>t.students && allowed(t,role,phone))

@@ -19,7 +19,7 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
   const input = request.data || {};
   if (input.schoolId !== uid) deny();
   const {action, kind} = input;
-  if(["platform","configurePlan","renewPlan"].includes(action))
+  if(["platform","configurePlan","renewPlan","candidate","evidence","signPhase","pilotSummary"].includes(action))
     return require("./platform").platform({db,request,input,check,deny,now:now(),stamp});
   const school = db.doc("schools/" + uid);
   const collection = name => school.collection(name);
@@ -50,6 +50,8 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
         return {...fields,id:doc.id};
       });
     };
+    if(["pilot","pilotWindow","pilotCalls","pilotSms"].includes(action))
+      return require("./pilot").pilot({tx,school,input,read,check,audit,today,uid});
     const billing=require("./finance");
     const account=db.doc("school_plans/"+uid);
     const plan=billing.subscription((await tx.get(account)).data(),now());
@@ -291,6 +293,8 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
           const assignment=(await tx.get(access(role,phone))).data();
           check(assignment?.active && assignment.uid, "Ask each assigned "+role+" to sign in by phone before dispatch.");
         }));
+      const window=(await tx.get(collection("operations").doc("pilot"))).data();
+      const measuring=!!window&&window.from<=today&&window.until>=today;
       const ref = collection("trips").doc(randomUUID());
       if (input.remember === true) {
         tx.update(collection("buses").doc(bus), {defaultDriver:driver, defaultAttendant:attendant,
@@ -298,7 +302,7 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
       }
       const departure={id:ref.id,alerts:[]};
       enqueue(tx,db,uid,departure,students.map(s=>({type:"reminder",at:now(),student:s.id,phones:[s.guardian]})));
-      tx.create(ref,{route,period,date:today,useTracker:input.useTracker===true,students,coordinator,headteacher,alerts:departure.alerts,bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
+      tx.create(ref,{route,period,measuring,date:today,useTracker:input.useTracker===true,students,coordinator,headteacher,alerts:departure.alerts,bus,driver,attendant,plate:b.plate,capacity:b.capacity,driverName:d.name,
         attendantName:a.name,driverPhone:d.phone,attendantPhone:a.phone,state:"active",
         temporary:input.remember !== true && Boolean(b.defaultDriver) &&
           (b.defaultDriver !== driver || b.defaultAttendant !== attendant),
@@ -308,7 +312,7 @@ module.exports = (db, { auth, stamp, HttpsError, now = Date.now }) => async requ
     }
     const summary = {plan,name:profile.name,today,incidents:data.incidents,
       trips:trips.map(t=>{
-        const {driverPhone,attendantPhone,fixes,preferences,chat,...rest}=t;
+        const {driverPhone,attendantPhone,fixes,preferences,chat,pilotViews,...rest}=t;
         return {...rest,tracking:tracking.live(t,"owner",null,now())};
       }), reminders:reminders(data,today)};
     if (action === "monitor") return summary;

@@ -6,6 +6,20 @@ async function platform({db,request,input,check,deny,now,stamp}){
   if(!isOwner(request.auth))deny();
   const {target,action}=input;
   const actor=request.auth.uid;
+  if(["candidate","evidence","signPhase"].includes(action))
+    return require("./release").release({db,actor,input,now,check});
+  if(action==="pilotSummary"){
+    if(!identifier(target))deny();
+    return db.runTransaction(async tx=>{
+      const school=db.doc("schools/"+target);
+      const profile=(await tx.get(school)).data();
+      const review=(await tx.get(db.doc("school_verifications/"+target))).data();
+      if(profile?.ownerUid!==target||review?.status!=="approved"||review.name!==profile.name||
+        review.administrator!==profile.administrator)deny();
+      const config=(await tx.get(school.collection("operations").doc("pilot"))).data();
+      return {summary:await require("./pilot").dashboard(tx,school,config,check,require("./fleet-policy").day(now))};
+    });
+  }
   const list=async name=>(await db.collection(name).limit(201).get()).docs;
   if(action==="platform"){
     const schools=await list("school_verifications");
